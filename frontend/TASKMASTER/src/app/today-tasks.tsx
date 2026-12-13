@@ -1,5 +1,9 @@
 
-import React, { useMemo } from "react";
+import React, {
+  useCallback,
+  useState,
+} from "react";
+
 import {
   View,
   Text,
@@ -11,9 +15,14 @@ import {
   RefreshControl,
 } from "react-native";
 
-import { useRouter } from "expo-router";
+import {
+  useRouter,
+  useFocusEffect,
+} from "expo-router";
+
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
+import { jwtDecode } from "jwt-decode";
 
 import {
   ArrowLeft,
@@ -25,21 +34,22 @@ import {
   CalendarDays,
   Flag,
   RefreshCw,
+  Plus,
 } from "lucide-react-native";
 
-import Svg, { Circle as SvgCircle } from "react-native-svg";
+import Svg, {
+  Circle as SvgCircle,
+} from "react-native-svg";
 
 import {
-  useQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+  getTasksByDate,
+  updateLocalTaskStatus,
+  LocalTask,
+} from "@/services/localTaskService";
 
-import API_BASE_URL from "@/services/api";
-
-// --------------------------------------------------
-// THEME
-// --------------------------------------------------
+// ============================================
+// COLORS
+// ============================================
 
 const COLORS = {
   background: "#101010",
@@ -47,75 +57,77 @@ const COLORS = {
   surfaceLight: "#222222",
   border: "#303030",
   red: "#F04452",
-  redDark: "#D93645",
   redSoft: "#351C20",
   white: "#FFFFFF",
-  text: "#E8E8E8",
   muted: "#A1A1AA",
   subtle: "#737373",
   green: "#4ADE80",
 };
 
-// --------------------------------------------------
+// ============================================
 // TYPES
-// --------------------------------------------------
+// ============================================
 
-type Priority = "low" | "medium" | "high" | "urgent";
-
-type TaskStatus = "pending" | "completed" | "failed";
-
-type BackendTask = {
-  id: string;
-  title: string;
-  description?: string | null;
-  task_date: string;
-  start_time: string | null;
-  end_time: string | null;
-  priority: Priority;
-  category: string | null;
-  status: TaskStatus;
+type SupabaseJwt = {
+  sub?: string;
 };
 
-type Task = {
-  id: string;
-  title: string;
-  time: string;
-  category: string;
-  priority: "Low" | "Medium" | "High" | "Urgent";
-  completed: boolean;
-  status: TaskStatus;
-};
+type Priority =
+  | "low"
+  | "medium"
+  | "high"
+  | "urgent";
 
-type UpdateTaskVariables = {
-  taskId: string;
-  status: "pending" | "completed";
-};
+// ============================================
+// DATE
+// ============================================
 
-// --------------------------------------------------
-// QUERY KEY
-// --------------------------------------------------
+const getLocalDate = (): string => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
 
-const taskQueryKey = (date: string) => ["tasks", date];
-
-// --------------------------------------------------
-// DATE HELPERS
-// --------------------------------------------------
-
-const getLocalDate = () => {
-  const now = new Date();
-
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
+  const year = parts.find(p => p.type === "year")?.value;
+  const month = parts.find(p => p.type === "month")?.value;
+  const day = parts.find(p => p.type === "day")?.value;
 
   return `${year}-${month}-${day}`;
 };
 
-// --------------------------------------------------
-// TIME HELPERS
-// --------------------------------------------------
+// ============================================
+// AUTHENTICATED USER
+// ============================================
 
-const formatTime = (time: string | null) => {
+const getAuthenticatedUserId = async (): Promise<string> => {
+  const token = await SecureStore.getItemAsync("access_token");
+
+  if (!token) {
+    throw new Error("Session expired. Please log in again.");
+  }
+
+  let decoded: SupabaseJwt;
+
+  try {
+    decoded = jwtDecode<SupabaseJwt>(token);
+  } catch {
+    throw new Error("Unable to identify your account.");
+  }
+
+  if (!decoded.sub) {
+    throw new Error("User ID not found in authentication token.");
+  }
+
+  return decoded.sub;
+};
+
+// ============================================
+// TIME HELPERS
+// ============================================
+
+const formatTime = (time: string | null): string => {
   if (!time) return "Not scheduled";
 
   const parts = time.split(":");
@@ -135,27 +147,31 @@ const formatTime = (time: string | null) => {
   return `${formattedHours}:${String(minutes).padStart(2, "0")} ${period}`;
 };
 
-const formatTaskTime = (
-  startTime: string | null,
-  endTime: string | null
-) => {
-  if (!startTime && !endTime) {
-    return "Time not specified";
-  }
+const formatTaskTime = (task: LocalTask): string => {
+  const start = task.start_time;
+  const end = task.end_time;
 
-  if (!startTime) return formatTime(endTime);
-  if (!endTime) return formatTime(startTime);
+  if (!start && !end) return "Time not specified";
 
-  return `${formatTime(startTime)} – ${formatTime(endTime)}`;
+  if (!start) return formatTime(end);
+  if (!end) return formatTime(start);
+
+  return `${formatTime(start)} – ${formatTime(end)}`;
 };
 
-// --------------------------------------------------
+const getStartTime = (task: LocalTask): string => {
+  return task.start_time
+    ? formatTime(task.start_time)
+    : "Anytime";
+};
+
+// ============================================
 // PRIORITY HELPERS
-// --------------------------------------------------
+// ============================================
 
 const formatPriority = (
   priority: Priority
-): Task["priority"] => {
+): string => {
   switch (priority) {
     case "urgent":
       return "Urgent";
@@ -168,98 +184,22 @@ const formatPriority = (
   }
 };
 
-// --------------------------------------------------
-// API HELPERS
-// --------------------------------------------------
-
-const getAuthHeaders = async () => {
-  const token = await SecureStore.getItemAsync("access_token");
-
-  if (!token) {
-    throw new Error("Your session has expired. Please log in again.");
+const getPriorityColor = (priority: Priority) => {
+  switch (priority) {
+    case "urgent":
+      return "#FF5964";
+    case "high":
+      return "#F04452";
+    case "medium":
+      return "#E5A0A5";
+    default:
+      return "#A1A1AA";
   }
-
-  return {
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-  };
 };
 
-// Fetch today's tasks
-const fetchTodayTasks = async (
-  today: string
-): Promise<BackendTask[]> => {
-  const headers = await getAuthHeaders();
-
-  const response = await fetch(
-    `${API_BASE_URL}/tasks?task_date=${today}`,
-    {
-      method: "GET",
-      headers,
-    }
-  );
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => null);
-
-    throw new Error(
-      errorData?.detail || "Unable to fetch today's tasks."
-    );
-  }
-
-  const data = await response.json();
-
-  if (!Array.isArray(data)) {
-    throw new Error("Invalid task data received from server.");
-  }
-
-  return data;
-};
-
-// Update task status
-const updateTaskStatus = async ({
-  taskId,
-  status,
-}: UpdateTaskVariables): Promise<BackendTask> => {
-  const headers = await getAuthHeaders();
-
-  const response = await fetch(
-    `${API_BASE_URL}/tasks/${taskId}`,
-    {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({ status }),
-    }
-  );
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => null);
-
-    throw new Error(
-      errorData?.detail || "Unable to update task."
-    );
-  }
-
-  return response.json();
-};
-
-// --------------------------------------------------
-// BACKEND DATA CONVERSION
-// --------------------------------------------------
-
-const convertBackendTask = (task: BackendTask): Task => ({
-  id: task.id,
-  title: task.title,
-  time: formatTaskTime(task.start_time, task.end_time),
-  category: task.category || "Other",
-  priority: formatPriority(task.priority),
-  completed: task.status === "completed",
-  status: task.status,
-});
-
-// --------------------------------------------------
+// ============================================
 // COMPLETION CIRCLE
-// --------------------------------------------------
+// ============================================
 
 function CompletionCircle({
   completed,
@@ -276,7 +216,9 @@ function CompletionCircle({
   const circumference = 2 * Math.PI * radius;
 
   const percentage =
-    total > 0 ? Math.round((completed / total) * 100) : 0;
+    total > 0
+      ? Math.round((completed / total) * 100)
+      : 0;
 
   return (
     <View style={{ width: size, height: size }}>
@@ -300,7 +242,8 @@ function CompletionCircle({
           strokeLinecap="round"
           strokeDasharray={`${circumference} ${circumference}`}
           strokeDashoffset={
-            circumference - (percentage / 100) * circumference
+            circumference -
+            (percentage / 100) * circumference
           }
           rotation="-90"
           origin={`${size / 2}, ${size / 2}`}
@@ -316,305 +259,153 @@ function CompletionCircle({
   );
 }
 
-// --------------------------------------------------
+// ============================================
 // MAIN SCREEN
-// --------------------------------------------------
+// ============================================
 
 export default function TodayTasksScreen() {
   const router = useRouter();
-  const queryClient = useQueryClient();
 
   const today = getLocalDate();
 
-  // --------------------------------------------------
-  // REACT QUERY: FETCH AND CACHE
-  // --------------------------------------------------
+  const [tasks, setTasks] = useState<LocalTask[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
 
-  const {
-    data: backendTasks = [],
-    isLoading,
-    isRefetching,
-    isError,
-    error,
-    refetch,
-  } = useQuery<BackendTask[], Error>({
-    queryKey: taskQueryKey(today),
-    queryFn: () => fetchTodayTasks(today),
+  // ==========================================
+  // LOAD TASKS FROM SQLITE
+  // ==========================================
 
-    // Keep data fresh for 1 minute.
-    staleTime: 60 * 1000,
-
-    // Keep unused cache for 5 minutes.
-    gcTime: 5 * 60 * 1000,
-
-    // Retry once if the request fails.
-    retry: 1,
-
-    // Don't automatically refetch every time this screen mounts.
-    refetchOnMount: true,
-
-    // React Native does not need browser window-focus refetching.
-    refetchOnWindowFocus: false,
-
-    // Refetch when internet connection is restored.
-    refetchOnReconnect: true,
-  });
-
-  // --------------------------------------------------
-  // CONVERT AND SORT TASKS
-  // --------------------------------------------------
-
-  const tasks = useMemo(() => {
-    return backendTasks
-      .filter((task) => task.task_date === today)
-      .map(convertBackendTask)
-      .sort((a, b) => {
-        const first =
-          backendTasks.find((item) => item.id === a.id)?.start_time || "99:99";
-
-        const second =
-          backendTasks.find((item) => item.id === b.id)?.start_time || "99:99";
-
-        return first.localeCompare(second);
-      });
-  }, [backendTasks, today]);
-
-  // --------------------------------------------------
-  // OPTIMISTIC TASK STATUS UPDATE
-  // --------------------------------------------------
-
-  const statusMutation = useMutation<
-    BackendTask,
-    Error,
-    UpdateTaskVariables,
-    { previousTasks?: BackendTask[] }
-  >({
-    mutationFn: updateTaskStatus,
-
-    onMutate: async ({ taskId, status }) => {
-      // Stop an ongoing fetch so it doesn't overwrite our update.
-      await queryClient.cancelQueries({
-        queryKey: taskQueryKey(today),
-      });
-
-      // Save previous data for rollback.
-      const previousTasks = queryClient.getQueryData<BackendTask[]>(
-        taskQueryKey(today)
-      );
-
-      // Immediately update the cached task.
-      queryClient.setQueryData<BackendTask[]>(
-        taskQueryKey(today),
-        (oldTasks) =>
-          oldTasks?.map((task) =>
-            task.id === taskId
-              ? { ...task, status }
-              : task
-          ) ?? []
-      );
-
-      return { previousTasks };
-    },
-
-    onError: (mutationError, variables, context) => {
-      // Restore the old data if the backend update fails.
-      if (context?.previousTasks) {
-        queryClient.setQueryData(
-          taskQueryKey(today),
-          context.previousTasks
-        );
+  const loadTasks = useCallback(async (refresh = false) => {
+    try {
+      if (refresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
       }
 
-      Alert.alert(
-        "Update failed",
-        mutationError.message || "Unable to update task."
+      setLoadError("");
+
+      const userId = await getAuthenticatedUserId();
+
+      const localTasks = await getTasksByDate(
+        userId,
+        today
       );
-    },
 
-    onSettled: () => {
-      // Confirm the final server state.
-      queryClient.invalidateQueries({
-        queryKey: taskQueryKey(today),
+      // Sort by start time.
+      const sortedTasks = [...localTasks].sort((a, b) => {
+        return (a.start_time || "99:99").localeCompare(
+          b.start_time || "99:99"
+        );
       });
-    },
-  });
 
-  // --------------------------------------------------
-  // PULL TO REFRESH
-  // --------------------------------------------------
+      setTasks(sortedTasks);
 
-  const onRefresh = () => {
-    refetch();
-  };
+      console.log(
+        "TODAY TASKS LOADED FROM SQLITE:",
+        sortedTasks
+      );
+    } catch (error: any) {
+      console.log("TODAY TASK LOAD ERROR:", error);
 
-  // --------------------------------------------------
-  // STATISTICS
-  // --------------------------------------------------
+      setLoadError(
+        error?.message || "Unable to load local tasks."
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [today]);
 
-  const completedCount = tasks.filter(
-    (task) => task.completed
-  ).length;
-
-  const priorityTasks = tasks.filter(
-    (task) =>
-      task.priority === "High" ||
-      task.priority === "Urgent"
+  // Reload every time this screen becomes active.
+  useFocusEffect(
+    useCallback(() => {
+      loadTasks();
+    }, [loadTasks])
   );
 
-  const completedPriorityCount = priorityTasks.filter(
-    (task) => task.completed
-  ).length;
+  // ==========================================
+  // REFRESH
+  // ==========================================
 
-  // --------------------------------------------------
-  // TOGGLE TASK
-  // --------------------------------------------------
-
-  const toggleTask = (task: Task) => {
-    if (statusMutation.isPending) return;
-
-    const newStatus =
-      task.completed ? "pending" : "completed";
-
-    statusMutation.mutate({
-      taskId: task.id,
-      status: newStatus,
-    });
+  const onRefresh = () => {
+    loadTasks(true);
   };
 
-  // --------------------------------------------------
-  // PRIORITY COLOR
-  // --------------------------------------------------
+  // ==========================================
+  // UPDATE TASK STATUS
+  // ==========================================
 
-  const getPriorityColor = (priority: Task["priority"]) => {
-    switch (priority) {
-      case "Urgent":
-        return "#FF5964";
-      case "High":
-        return "#F04452";
-      case "Medium":
-        return "#E5A0A5";
-      default:
-        return "#A1A1AA";
+  const toggleTask = async (task: LocalTask) => {
+    if (updatingId) return;
+
+    const newStatus =
+      task.status === "completed"
+        ? "pending"
+        : "completed";
+
+    try {
+      setUpdatingId(task.id);
+
+      const userId = await getAuthenticatedUserId();
+
+      // Update SQLite and add operation to sync queue.
+      const updatedTask = await updateLocalTaskStatus(
+        userId,
+        task.id,
+        newStatus
+      );
+
+      setTasks(previous =>
+        previous.map(item =>
+          item.id === task.id
+            ? updatedTask
+            : item
+        )
+      );
+
+      console.log(
+        "LOCAL TASK STATUS UPDATED:",
+        updatedTask
+      );
+    } catch (error: any) {
+      Alert.alert(
+        "Update failed",
+        error?.message || "Unable to update task."
+      );
+    } finally {
+      setUpdatingId(null);
     }
   };
 
-  // --------------------------------------------------
-  // TIMELINE
-  // --------------------------------------------------
+  // ==========================================
+  // STATISTICS
+  // ==========================================
 
-  const renderTask = (task: Task, index: number) => {
-    const isLast = index === tasks.length - 1;
-    const priorityColor = getPriorityColor(task.priority);
+  const completedCount = tasks.filter(
+    task => task.status === "completed"
+  ).length;
 
-    const startTime = task.time.split(" – ")[0];
+  const priorityTasks = tasks.filter(
+    task =>
+      task.priority === "high" ||
+      task.priority === "urgent"
+  );
 
-    const isUpdating =
-      statusMutation.isPending &&
-      statusMutation.variables?.taskId === task.id;
+  const completedPriorityCount = priorityTasks.filter(
+    task => task.status === "completed"
+  ).length;
 
-    return (
-      <View key={task.id} style={styles.timelineRow}>
-        <View style={styles.timeColumn}>
-          <Text style={styles.startTime}>{startTime}</Text>
-        </View>
+  const pendingCount = tasks.filter(
+    task => task.status === "pending"
+  ).length;
 
-        <View style={styles.timelineTrack}>
-          <View
-            style={[
-              styles.timelineDot,
-              task.completed && styles.completedDot,
-            ]}
-          >
-            {task.completed && (
-              <Check size={9} color="#FFFFFF" />
-            )}
-          </View>
-
-          {!isLast && <View style={styles.timelineLine} />}
-        </View>
-
-        <View style={styles.taskContent}>
-          <View style={styles.taskTopRow}>
-            <View style={styles.categoryBadge}>
-              <Text style={styles.categoryText}>
-                {task.category.toUpperCase()}
-              </Text>
-            </View>
-
-            <Pressable
-              onPress={() => toggleTask(task)}
-              disabled={statusMutation.isPending}
-              hitSlop={10}
-              style={styles.completionButton}
-            >
-              {isUpdating ? (
-                <ActivityIndicator
-                  size="small"
-                  color={COLORS.red}
-                />
-              ) : task.completed ? (
-                <CheckCircle2
-                  size={19}
-                  color={COLORS.red}
-                />
-              ) : (
-                <Circle
-                  size={19}
-                  color={COLORS.subtle}
-                />
-              )}
-            </Pressable>
-          </View>
-
-          <Text
-            style={[
-              styles.taskTitle,
-              task.completed && styles.completedTitle,
-            ]}
-          >
-            {task.title}
-          </Text>
-
-          <View style={styles.taskDetails}>
-            <Clock3 size={12} color={COLORS.subtle} />
-            <Text style={styles.taskDetailText}>
-              {task.time}
-            </Text>
-          </View>
-
-          <View style={styles.taskBottomRow}>
-            <View style={styles.priorityRow}>
-              <Flag size={12} color={priorityColor} />
-              <Text
-                style={[
-                  styles.priorityText,
-                  { color: priorityColor },
-                ]}
-              >
-                {task.priority} Priority
-              </Text>
-            </View>
-
-            {task.completed && (
-              <Text style={styles.completedLabel}>
-                COMPLETED
-              </Text>
-            )}
-
-            {task.status === "failed" && (
-              <Text style={styles.failedLabel}>FAILED</Text>
-            )}
-          </View>
-
-          {!isLast && <View style={styles.taskSeparator} />}
-        </View>
-      </View>
-    );
-  };
-
-  // --------------------------------------------------
+  // ==========================================
   // UI
-  // --------------------------------------------------
+  // ==========================================
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -624,13 +415,14 @@ export default function TodayTasksScreen() {
           contentContainerStyle={styles.content}
           refreshControl={
             <RefreshControl
-              refreshing={isRefetching}
+              refreshing={isRefreshing}
               onRefresh={onRefresh}
               tintColor={COLORS.red}
               colors={[COLORS.red]}
             />
           }
         >
+
           {/* HEADER */}
 
           <View style={styles.header}>
@@ -645,6 +437,7 @@ export default function TodayTasksScreen() {
               <Text style={styles.headerTitle}>
                 Today's Schedule
               </Text>
+
               <Text style={styles.headerSubtitle}>
                 Your complete daily timeline
               </Text>
@@ -668,6 +461,7 @@ export default function TodayTasksScreen() {
                   weekday: "long",
                   day: "numeric",
                   month: "long",
+                  timeZone: "Asia/Kolkata",
                 })}
               </Text>
 
@@ -679,7 +473,7 @@ export default function TodayTasksScreen() {
             <View style={styles.dateAccent} />
           </View>
 
-          {/* INITIAL LOADING */}
+          {/* LOADING */}
 
           {isLoading ? (
             <View style={styles.stateContainer}>
@@ -687,27 +481,26 @@ export default function TodayTasksScreen() {
                 size="large"
                 color={COLORS.red}
               />
+
               <Text style={styles.stateText}>
-                Loading today's tasks...
+                Loading today's tasks from SQLite...
               </Text>
             </View>
-          ) : isError && backendTasks.length === 0 ? (
-            /* ERROR */
-
+          ) : loadError ? (
             <View style={styles.stateContainer}>
-              <RefreshCw size={27} color={COLORS.red} />
+              <RefreshCw size={28} color={COLORS.red} />
 
               <Text style={styles.emptyTitle}>
                 Unable to load tasks
               </Text>
 
               <Text style={styles.stateText}>
-                {error?.message || "Something went wrong."}
+                {loadError}
               </Text>
 
               <Pressable
                 style={styles.retryButton}
-                onPress={() => refetch()}
+                onPress={() => loadTasks()}
               >
                 <Text style={styles.retryButtonText}>
                   Try Again
@@ -716,21 +509,8 @@ export default function TodayTasksScreen() {
             </View>
           ) : (
             <>
-              {/* BACKGROUND REFRESH INDICATOR */}
 
-              {isRefetching && (
-                <View style={styles.refreshIndicator}>
-                  <ActivityIndicator
-                    size="small"
-                    color={COLORS.red}
-                  />
-                  <Text style={styles.refreshText}>
-                    Updating tasks...
-                  </Text>
-                </View>
-              )}
-
-              {/* STATISTICS */}
+              {/* DAILY PROGRESS */}
 
               <View style={styles.sectionHeading}>
                 <Text style={styles.sectionTitle}>
@@ -783,7 +563,7 @@ export default function TodayTasksScreen() {
                   <CompletionCircle
                     completed={completedPriorityCount}
                     total={priorityTasks.length}
-                    color="#FFFFFF"
+                    color={COLORS.white}
                   />
                 </View>
               </View>
@@ -823,21 +603,187 @@ export default function TodayTasksScreen() {
 
                   <Text style={styles.emptyDescription}>
                     You haven't added any tasks for today.
-                    Enjoy your free time or create a new task.
+                    Create a new task to get started.
                   </Text>
 
                   <Pressable
                     style={styles.addTaskButton}
                     onPress={() => router.push("/add-task")}
                   >
+                    <Plus size={15} color={COLORS.white} />
+
                     <Text style={styles.addTaskButtonText}>
-                      + Add Task
+                      Add Task
                     </Text>
                   </Pressable>
                 </View>
               ) : (
                 <View style={styles.timelineContainer}>
-                  {tasks.map(renderTask)}
+                  {tasks.map((task, index) => {
+                    const isLast = index === tasks.length - 1;
+
+                    const priorityColor = getPriorityColor(
+                      task.priority
+                    );
+
+                    const completed =
+                      task.status === "completed";
+
+                    const isUpdating =
+                      updatingId === task.id;
+
+                    return (
+                      <View
+                        key={task.id}
+                        style={styles.timelineRow}
+                      >
+                        {/* TIME */}
+
+                        <View style={styles.timeColumn}>
+                          <Text style={styles.startTime}>
+                            {getStartTime(task)}
+                          </Text>
+                        </View>
+
+                        {/* TIMELINE TRACK */}
+
+                        <View style={styles.timelineTrack}>
+                          <View
+                            style={[
+                              styles.timelineDot,
+                              completed && styles.completedDot,
+                            ]}
+                          >
+                            {completed && (
+                              <Check
+                                size={9}
+                                color={COLORS.white}
+                              />
+                            )}
+                          </View>
+
+                          {!isLast && (
+                            <View style={styles.timelineLine} />
+                          )}
+                        </View>
+
+                        {/* TASK DETAILS */}
+
+                        <View style={styles.taskContent}>
+                          <View style={styles.taskTopRow}>
+                            <View style={styles.categoryBadge}>
+                              <Text style={styles.categoryText}>
+                                {(task.category || "Other").toUpperCase()}
+                              </Text>
+                            </View>
+
+                            <Pressable
+                              onPress={() => toggleTask(task)}
+                              disabled={!!updatingId}
+                              hitSlop={10}
+                              style={styles.completionButton}
+                            >
+                              {isUpdating ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color={COLORS.red}
+                                />
+                              ) : completed ? (
+                                <CheckCircle2
+                                  size={19}
+                                  color={COLORS.red}
+                                />
+                              ) : (
+                                <Circle
+                                  size={19}
+                                  color={COLORS.subtle}
+                                />
+                              )}
+                            </Pressable>
+                          </View>
+
+                          <Text
+                            style={[
+                              styles.taskTitle,
+                              completed && styles.completedTitle,
+                            ]}
+                          >
+                            {task.title}
+                          </Text>
+
+                          {task.description ? (
+                            <Text style={styles.taskDescription}>
+                              {task.description}
+                            </Text>
+                          ) : null}
+
+                          <View style={styles.taskDetails}>
+                            <Clock3
+                              size={12}
+                              color={COLORS.subtle}
+                            />
+
+                            <Text style={styles.taskDetailText}>
+                              {formatTaskTime(task)}
+                            </Text>
+                          </View>
+
+                          <View style={styles.taskBottomRow}>
+                            <View style={styles.priorityRow}>
+                              <Flag
+                                size={12}
+                                color={priorityColor}
+                              />
+
+                              <Text
+                                style={[
+                                  styles.priorityText,
+                                  { color: priorityColor },
+                                ]}
+                              >
+                                {formatPriority(task.priority)} Priority
+                              </Text>
+                            </View>
+
+                            {completed && (
+                              <Text style={styles.completedLabel}>
+                                COMPLETED
+                              </Text>
+                            )}
+
+                            {task.status === "failed" && (
+                              <Text style={styles.failedLabel}>
+                                FAILED
+                              </Text>
+                            )}
+                          </View>
+
+                          {/* LOCAL SYNC STATUS */}
+
+                          <View style={styles.syncRow}>
+                            <View
+                              style={[
+                                styles.syncDot,
+                                task.sync_status === "synced"
+                                  ? styles.syncedDot
+                                  : styles.pendingDot,
+                              ]}
+                            />
+
+                            <Text style={styles.syncText}>
+                              {task.sync_status === "synced"
+                                ? "Synced"
+                                : "Saved locally · Waiting to sync"}
+                            </Text>
+                          </View>
+
+                          {!isLast && (
+                            <View style={styles.taskSeparator} />
+                          )}
+                        </View>
+                      </View>
+                    );
+                  })}
                 </View>
               )}
 
@@ -901,28 +847,27 @@ export default function TodayTasksScreen() {
                   </View>
                 )}
 
-              {tasks.length > 0 &&
-                completedCount < tasks.length && (
-                  <View style={styles.suggestionCard}>
-                    <View style={styles.suggestionIcon}>
-                      <Sparkles
-                        size={19}
-                        color={COLORS.red}
-                      />
-                    </View>
-
-                    <View style={styles.suggestionContent}>
-                      <Text style={styles.suggestionTitle}>
-                        Keep making progress
-                      </Text>
-
-                      <Text style={styles.suggestionDescription}>
-                        {tasks.length - completedCount} task(s)
-                        remain incomplete. Take them one at a time.
-                      </Text>
-                    </View>
+              {pendingCount > 0 && (
+                <View style={styles.suggestionCard}>
+                  <View style={styles.suggestionIcon}>
+                    <Sparkles
+                      size={19}
+                      color={COLORS.red}
+                    />
                   </View>
-                )}
+
+                  <View style={styles.suggestionContent}>
+                    <Text style={styles.suggestionTitle}>
+                      Keep making progress
+                    </Text>
+
+                    <Text style={styles.suggestionDescription}>
+                      {pendingCount} task(s) remain incomplete.
+                      Take them one at a time.
+                    </Text>
+                  </View>
+                </View>
+              )}
             </>
           )}
 
@@ -933,9 +878,9 @@ export default function TodayTasksScreen() {
   );
 }
 
-// --------------------------------------------------
+// ============================================
 // STYLES
-// --------------------------------------------------
+// ============================================
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -1044,7 +989,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.red,
   },
 
-  // SECTION HEADINGS
+  // SECTION
 
   sectionHeading: {
     flexDirection: "row",
@@ -1248,6 +1193,13 @@ const styles = StyleSheet.create({
     textDecorationLine: "line-through",
   },
 
+  taskDescription: {
+    color: COLORS.muted,
+    fontSize: 10,
+    lineHeight: 16,
+    marginBottom: 9,
+  },
+
   taskDetails: {
     flexDirection: "row",
     alignItems: "center",
@@ -1297,7 +1249,35 @@ const styles = StyleSheet.create({
     marginTop: 17,
   },
 
-  // LOADING AND EMPTY STATES
+  // SYNC STATUS
+
+  syncRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 9,
+  },
+
+  syncDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+
+  syncedDot: {
+    backgroundColor: COLORS.green,
+  },
+
+  pendingDot: {
+    backgroundColor: "#E5A0A5",
+  },
+
+  syncText: {
+    color: COLORS.subtle,
+    fontSize: 8,
+  },
+
+  // LOADING
 
   stateContainer: {
     alignItems: "center",
@@ -1313,6 +1293,8 @@ const styles = StyleSheet.create({
     marginTop: 12,
     lineHeight: 18,
   },
+
+  // EMPTY STATE
 
   emptyContainer: {
     backgroundColor: COLORS.surface,
@@ -1369,6 +1351,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 23,
     paddingVertical: 11,
     marginTop: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
   },
 
   addTaskButtonText: {
@@ -1422,20 +1407,5 @@ const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 16,
     marginTop: 6,
-  },
-
-  // BACKGROUND REFRESH INDICATOR
-
-  refreshIndicator: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    marginBottom: 15,
-  },
-
-  refreshText: {
-    color: COLORS.muted,
-    fontSize: 10,
   },
 });
