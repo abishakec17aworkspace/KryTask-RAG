@@ -1,183 +1,188 @@
 
-import React, { useState } from "react";
-
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  ImageBackground,
   Pressable,
+  ImageBackground,
   StatusBar,
+  ActivityIndicator,
 } from "react-native";
 
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import {
+  Plus,
+  Target,
+  CheckCircle2,
+  Clock3,
+  Flag,
+  ArrowUpRight,
+  CalendarDays,
+  ChartNoAxesCombined,
+  Sparkles,
+  ChevronRight,
   ChevronDown,
   ChevronUp,
   ListTodo,
-  ChartNoAxesCombined,
-  CalendarDays,
-  Clock3,
-  Sparkles,
-  Plus,
-  Target,
-  TrendingUp,
 } from "lucide-react-native";
 
-// Dashboard Components
-import TodayTasksTimeline from "../../components/Dashboard/TodayTasksTimeline";
-import TaskStatsBar from "../../components/Dashboard/TaskStatsBar";
-import CalendarSection from "../../components/Dashboard/CalendarSection";
-import WeeklyActivityChart from "../../components/Dashboard/WeeklyActivityChart";
+import TaskStatsBar from "@/components/Dashboard/TaskStatsBar";
+import CalendarSection from "@/components/Dashboard/CalendarSection";
+import WeeklyActivityChart from "@/components/Dashboard/WeeklyActivityChart";
 
-const COLORS = {
-  white: "#FFFFFF",
-  background: "#101012",
-  card: "rgba(25, 25, 28, 0.94)",
-  cardBorder: "rgba(255,255,255,0.09)",
+import {
+  DashboardTask,
+  getDashboardTasks,
+  getIndiaDateString,
+} from "@/services/dashboardTaskService";
+
+const C = {
+  black: "#09090B",
+  surface: "#151518",
+  surface2: "#202024",
   red: "#F04452",
+  white: "#FFFFFF",
   muted: "#A1A1AA",
-  darkMuted: "#686870",
+  border: "rgba(255,255,255,0.08)",
+  green: "#38C98A",
 };
-
-type SectionId =
-  | "today"
-  | "statistics"
-  | "calendar"
-  | "activity"
-  | "insights";
 
 export default function Dashboard() {
   const router = useRouter();
 
-  const [expandedSection, setExpandedSection] =
-    useState<SectionId | null>(null);
+  const [tasks, setTasks] = useState<DashboardTask[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const toggleSection = (section: SectionId) => {
-    setExpandedSection((previous) =>
-      previous === section ? null : section
-    );
-  };
+  // Dropdown states
+  const [calendarExpanded, setCalendarExpanded] = useState(false);
+  const [performanceExpanded, setPerformanceExpanded] = useState(false);
 
-  const sections = [
-    {
-      id: "today" as SectionId,
-      title: "Today's Tasks",
-      subtitle: "Your daily task timeline",
-      icon: ListTodo,
-      number: "01",
-    },
-    {
-      id: "statistics" as SectionId,
-      title: "Task Statistics",
-      subtitle: "Track your productivity",
-      icon: ChartNoAxesCombined,
-      number: "02",
-    },
-    {
-      id: "calendar" as SectionId,
-      title: "Calendar Overview",
-      subtitle: "Your schedule and deadlines",
-      icon: CalendarDays,
-      number: "03",
-    },
-    {
-      id: "activity" as SectionId,
-      title: "Weekly Activity",
-      subtitle: "Your weekly performance",
-      icon: Clock3,
-      number: "04",
-    },
-    {
-      id: "insights" as SectionId,
-      title: "AI Productivity Insights",
-      subtitle: "Suggestions to work smarter",
-      icon: Sparkles,
-      number: "05",
-    },
-  ];
-
-  const renderSectionContent = (section: SectionId) => {
-    switch (section) {
-      case "today":
-        return <TodayTasksTimeline />;
-
-      case "statistics":
-        return (
-          <View style={styles.componentContainer}>
-            <TaskStatsBar
-              total={24}
-              priority={6}
-              finished={12}
-              pending={8}
-              failed={2}
-            />
-          </View>
-        );
-
-      case "calendar":
-        return (
-          <View style={styles.componentContainer}>
-            <CalendarSection />
-          </View>
-        );
-
-      case "activity":
-        return (
-          <View style={styles.componentContainer}>
-            <WeeklyActivityChart />
-          </View>
-        );
-
-      case "insights":
-        return (
-          <View style={styles.insightsCard}>
-            <View style={styles.insightIcon}>
-              <Sparkles size={22} color={COLORS.red} />
-            </View>
-
-            <Text style={styles.insightHeading}>
-              Your productivity matters
-            </Text>
-
-            <Text style={styles.insightDescription}>
-              Stay consistent with your daily tasks. Focus on your
-              high-priority work first and keep your schedule balanced.
-            </Text>
-
-            <View style={styles.insightDivider} />
-
-            <View style={styles.insightSuggestion}>
-              <Target size={17} color={COLORS.red} />
-              <Text style={styles.suggestionText}>
-                Try completing your priority tasks before moving to
-                smaller tasks.
-              </Text>
-            </View>
-
-            <Pressable
-              style={styles.askAIButton}
-              onPress={() =>
-                router.push("/(tabs)/ai-generation" as any)
-              }
-            >
-              <Sparkles size={16} color={COLORS.white} />
-              <Text style={styles.askAIText}>Ask Kry AI</Text>
-            </Pressable>
-
-            <Text style={styles.sampleNote}>
-              Example suggestion — connect your AI service for
-              personalized insights.
-            </Text>
-          </View>
-        );
-
-      default:
-        return null;
+  const loadTasks = useCallback(async () => {
+    try {
+      const result = await getDashboardTasks();
+      setTasks(result);
+    } catch (error) {
+      console.log("Dashboard loading error:", error);
+    } finally {
+      setLoading(false);
     }
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadTasks();
+    }, [loadTasks])
+  );
+
+  const today = getIndiaDateString();
+
+  const todayTasks = tasks.filter(
+    (task) => task.task_date === today
+  );
+
+  const todayCompleted = todayTasks.filter(
+    (task) => task.status?.toLowerCase() === "completed"
+  ).length;
+
+  const completed = tasks.filter(
+    (task) => task.status?.toLowerCase() === "completed"
+  ).length;
+
+  const pending = tasks.filter(
+    (task) =>
+      !["completed", "failed"].includes(
+        task.status?.toLowerCase() || ""
+      )
+  ).length;
+
+  const failed = tasks.filter(
+    (task) => task.status?.toLowerCase() === "failed"
+  ).length;
+
+  const priority = tasks.filter((task) =>
+    ["high", "urgent"].includes(
+      task.priority?.toLowerCase() || ""
+    )
+  ).length;
+
+  const total = tasks.length;
+
+  const progress = todayTasks.length
+    ? Math.round((todayCompleted / todayTasks.length) * 100)
+    : 0;
+
+  const dateLabel = new Date().toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "Asia/Kolkata",
+  });
+
+  // Reusable compact statistic card
+  const StatCard = ({
+    title,
+    value,
+    icon,
+  }: {
+    title: string;
+    value: number;
+    icon: React.ReactNode;
+  }) => (
+    <View style={styles.statCard}>
+      <View style={styles.statTop}>
+        {icon}
+        <Text style={styles.statValue}>{value}</Text>
+      </View>
+
+      <Text style={styles.statTitle}>{title}</Text>
+    </View>
+  );
+
+  // Reusable dropdown header
+  const DropdownHeader = ({
+    title,
+    subtitle,
+    icon,
+    expanded,
+    onPress,
+  }: {
+    title: string;
+    subtitle: string;
+    icon: React.ReactNode;
+    expanded: boolean;
+    onPress: () => void;
+  }) => (
+    <Pressable
+      style={styles.dropdownHeader}
+      onPress={onPress}
+    >
+      <View style={styles.dropdownIcon}>
+        {icon}
+      </View>
+
+      <View style={styles.dropdownText}>
+        <Text style={styles.dropdownTitle}>
+          {title}
+        </Text>
+
+        <Text style={styles.dropdownSubtitle}>
+          {subtitle}
+        </Text>
+      </View>
+
+      <View style={styles.dropdownArrow}>
+        {expanded ? (
+          <ChevronUp size={19} color={C.red} />
+        ) : (
+          <ChevronDown size={19} color={C.muted} />
+        )}
+      </View>
+    </Pressable>
+  );
 
   return (
     <ImageBackground
@@ -186,198 +191,292 @@ export default function Dashboard() {
       resizeMode="cover"
     >
       <StatusBar
-        barStyle="light-content"
-        backgroundColor="transparent"
         translucent
+        backgroundColor="transparent"
+        barStyle="light-content"
       />
 
       <View style={styles.overlay}>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-        >
-          {/* HEADER */}
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.greeting}>WELCOME BACK</Text>
-
-              <Text style={styles.headerTitle}>
-                Your Workspace
-              </Text>
-
-              <Text style={styles.headerSubtitle}>
-                Let's make today productive.
-              </Text>
-            </View>
-
-            <View style={styles.headerIcon}>
-              <Sparkles size={23} color={COLORS.red} />
-            </View>
-          </View>
-
-          {/* DAILY PROGRESS CARD */}
-          <View style={styles.progressCard}>
-            <View style={styles.progressTop}>
-              <View style={styles.progressTitleContainer}>
-                <View style={styles.progressIcon}>
-                  <TrendingUp size={19} color={COLORS.red} />
-                </View>
-
-                <View>
-                  <Text style={styles.progressTitle}>
-                    Daily Overview
-                  </Text>
-                  <Text style={styles.progressSubtitle}>
-                    Keep moving forward
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.todayBadge}>
-                <Text style={styles.todayBadgeText}>TODAY</Text>
-              </View>
-            </View>
-
-            <View style={styles.progressBottom}>
+        <SafeAreaView style={styles.safeArea}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.content}
+          >
+            {/* HEADER */}
+            <View style={styles.topHeader}>
               <View>
-                <Text style={styles.progressMessage}>
-                  Stay focused.
+                <Text style={styles.brand}>KRY-TASK</Text>
+
+                <Text style={styles.welcome}>
+                  Your Workspace
                 </Text>
 
-                <Text style={styles.progressDescription}>
-                  Small steps create big results.
+                <Text style={styles.date}>
+                  {dateLabel}
                 </Text>
               </View>
 
-              <View style={styles.progressCircle}>
-                <Text style={styles.progressCircleText}>GO</Text>
+              <Pressable
+                onPress={() => router.push("/add-task")}
+                style={styles.addButton}
+              >
+                <Plus size={23} color={C.white} />
+              </Pressable>
+            </View>
+
+            {/* DAILY FOCUS */}
+            <View style={styles.hero}>
+              <View style={styles.heroGlow} />
+
+              <View style={styles.heroHeader}>
+                <View style={styles.heroLabel}>
+                  <Sparkles size={14} color={C.white} />
+
+                  <Text style={styles.heroLabelText}>
+                    YOUR DAILY FOCUS
+                  </Text>
+                </View>
+
+                <View style={styles.liveBadge}>
+                  <View style={styles.liveDot} />
+
+                  <Text style={styles.liveText}>
+                    TODAY
+                  </Text>
+                </View>
               </View>
-            </View>
 
-            <View style={styles.progressTrack}>
-              <View style={styles.progressFill} />
-            </View>
+              <View style={styles.heroMain}>
+                <View style={styles.heroText}>
+                  <Text style={styles.heroHeading}>
+                    Make today{"\n"}
+                    count.
+                  </Text>
 
-            <Text style={styles.progressFootnote}>
-              Your daily productivity overview
-            </Text>
-          </View>
+                  <Text style={styles.heroDescription}>
+                    Stay focused on what matters most.
+                  </Text>
+                </View>
 
-          {/* SECTION HEADER */}
-          <View style={styles.sectionHeader}>
-            <View>
-              <Text style={styles.sectionTitle}>
-                Explore Dashboard
-              </Text>
+                <View style={styles.progressCircle}>
+                  <Text style={styles.progressPercent}>
+                    {progress}%
+                  </Text>
 
-              <Text style={styles.sectionSubtitle}>
-                Everything you need, in one place.
-              </Text>
-            </View>
+                  <Text style={styles.progressSmall}>
+                    COMPLETE
+                  </Text>
+                </View>
+              </View>
 
-            <View style={styles.sectionCount}>
-              <Text style={styles.sectionCountText}>05</Text>
-            </View>
-          </View>
-
-          {/* DROPDOWN SECTIONS */}
-          <View style={styles.sectionsContainer}>
-            {sections.map((section) => {
-              const isExpanded =
-                expandedSection === section.id;
-
-              const Icon = section.icon;
-
-              return (
+              <View style={styles.heroTrack}>
                 <View
-                  key={section.id}
                   style={[
-                    styles.sectionCard,
-                    isExpanded && styles.expandedSectionCard,
+                    styles.heroTrackFill,
+                    { width: `${progress}%` },
                   ]}
-                >
+                />
+              </View>
+
+              <View style={styles.heroFooter}>
+                <View>
+                  <Text style={styles.heroFooterNumber}>
+                    {todayCompleted} / {todayTasks.length}
+                  </Text>
+
+                  <Text style={styles.heroFooterLabel}>
+                    Tasks completed today
+                  </Text>
+                </View>
+
+                {/* BOTH BUTTONS HAVE THE SAME STYLE */}
+                <View style={styles.heroActions}>
                   <Pressable
-                    onPress={() => toggleSection(section.id)}
-                    style={styles.sectionPressable}
+                    style={styles.heroAction}
+                    onPress={() => router.push("/today-tasks")}
                   >
-                    <View style={styles.sectionLeft}>
-                      <View
-                        style={[
-                          styles.sectionIcon,
-                          isExpanded && styles.activeSectionIcon,
-                        ]}
-                      >
-                        <Icon
-                          size={21}
-                          color={
-                            isExpanded
-                              ? COLORS.red
-                              : COLORS.white
-                          }
-                        />
-                      </View>
+                    <ListTodo size={14} color={C.white} />
 
-                      <View style={styles.sectionTextContainer}>
-                        <Text style={styles.sectionItemTitle}>
-                          {section.title}
-                        </Text>
+                    <Text style={styles.heroActionText}>
+                      Today
+                    </Text>
 
-                        <Text style={styles.sectionItemSubtitle}>
-                          {section.subtitle}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.sectionRight}>
-                      <Text style={styles.sectionNumber}>
-                        {section.number}
-                      </Text>
-
-                      {isExpanded ? (
-                        <ChevronUp
-                          size={20}
-                          color={COLORS.red}
-                        />
-                      ) : (
-                        <ChevronDown
-                          size={20}
-                          color={COLORS.muted}
-                        />
-                      )}
-                    </View>
+                    <ArrowUpRight size={14} color={C.white} />
                   </Pressable>
 
-                  {isExpanded && (
-                    <View style={styles.expandedContent}>
-                      {renderSectionContent(section.id)}
-                    </View>
-                  )}
+                  <Pressable
+                    style={styles.heroAction}
+                    onPress={() => router.push("/add-task")}
+                  >
+                    <Plus size={15} color={C.white} />
+
+                    <Text style={styles.heroActionText}>
+                      Add Task
+                    </Text>
+                  </Pressable>
                 </View>
-              );
-            })}
-          </View>
+              </View>
+            </View>
 
-          {/* BOTTOM MESSAGE */}
-          <View style={styles.bottomMessage}>
-            <Text style={styles.bottomMessageText}>
-              Designed to keep you focused.
-            </Text>
-            <Text style={styles.bottomBrand}>
-              KRY-TASK
-            </Text>
-          </View>
-        </ScrollView>
+            {/* AT A GLANCE */}
+            <View style={styles.sectionHeader}>
+              <View>
+                <Text style={styles.sectionTitle}>
+                  At a Glance
+                </Text>
 
-        {/* FLOATING ADD TASK BUTTON */}
-        {/* <Pressable
-          style={styles.floatingButton}
-          onPress={() => router.push("/add-task" as any)}
-        >
-          <Plus size={24} color={COLORS.white} />
-          <Text style={styles.floatingButtonText}>
-            Add Task
-          </Text>
-        </Pressable> */}
+                <Text style={styles.sectionSubtitle}>
+                  Your productivity snapshot
+                </Text>
+              </View>
+
+              <Target size={20} color={C.red} />
+            </View>
+
+            <View style={styles.glancePanel}>
+              {loading ? (
+                <ActivityIndicator
+                  color={C.red}
+                  style={{ padding: 20 }}
+                />
+              ) : (
+                <View style={styles.statsGrid}>
+                  <StatCard
+                    title="Total Tasks"
+                    value={total}
+                    icon={
+                      <Target size={18} color={C.red} />
+                    }
+                  />
+
+                  <StatCard
+                    title="Completed"
+                    value={completed}
+                    icon={
+                      <CheckCircle2
+                        size={18}
+                        color={C.green}
+                      />
+                    }
+                  />
+
+                  <StatCard
+                    title="Pending"
+                    value={pending}
+                    icon={
+                      <Clock3 size={18} color="#F5B942" />
+                    }
+                  />
+
+                  <StatCard
+                    title="Priority"
+                    value={priority}
+                    icon={
+                      <Flag size={18} color={C.red} />
+                    }
+                  />
+                </View>
+              )}
+
+              <View style={styles.glanceFooter}>
+                <Text style={styles.glanceFooterText}>
+                  {failed} failed tasks need attention
+                </Text>
+
+                <Text style={styles.glanceFooterLabel}>
+                  KRY-TASK
+                </Text>
+              </View>
+            </View>
+
+            {/* ACTIVITY OVERVIEW */}
+            <View style={styles.sectionHeader}>
+              <View>
+                <Text style={styles.sectionTitle}>
+                  Activity Overview
+                </Text>
+
+                <Text style={styles.sectionSubtitle}>
+                  Your weekly productivity
+                </Text>
+              </View>
+
+              <ChartNoAxesCombined
+                size={20}
+                color={C.red}
+              />
+            </View>
+
+            <View style={styles.componentCard}>
+              <WeeklyActivityChart />
+            </View>
+
+            {/* CALENDAR DROPDOWN */}
+            <View style={styles.dropdownCard}>
+              <DropdownHeader
+                title="Calendar Overview"
+                subtitle="View your schedule and upcoming tasks"
+                icon={
+                  <CalendarDays size={19} color={C.red} />
+                }
+                expanded={calendarExpanded}
+                onPress={() =>
+                  setCalendarExpanded((previous) => !previous)
+                }
+              />
+
+              {calendarExpanded && (
+                <View style={styles.dropdownContent}>
+                  <View style={styles.dropdownDivider} />
+                  <CalendarSection />
+                </View>
+              )}
+            </View>
+
+            {/* PERFORMANCE DROPDOWN */}
+            <View style={styles.dropdownCard}>
+              <DropdownHeader
+                title="Performance Details"
+                subtitle="Explore your complete task breakdown"
+                icon={
+                  <ChartNoAxesCombined
+                    size={19}
+                    color={C.red}
+                  />
+                }
+                expanded={performanceExpanded}
+                onPress={() =>
+                  setPerformanceExpanded((previous) => !previous)
+                }
+              />
+
+              {performanceExpanded && (
+                <View style={styles.dropdownContent}>
+                  <View style={styles.dropdownDivider} />
+
+                  <TaskStatsBar
+                    total={total}
+                    priority={priority}
+                    finished={completed}
+                    pending={pending}
+                    failed={failed}
+                  />
+                </View>
+              )}
+            </View>
+
+            {/* FOOTER */}
+            <View style={styles.footer}>
+              <Text style={styles.footerBrand}>
+                KRY-TASK
+              </Text>
+
+              <Text style={styles.footerText}>
+                ORGANIZE YOUR DAY. OWN YOUR PROGRESS.
+              </Text>
+            </View>
+          </ScrollView>
+        </SafeAreaView>
       </View>
     </ImageBackground>
   );
@@ -386,411 +485,432 @@ export default function Dashboard() {
 const styles = StyleSheet.create({
   background: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: C.black,
   },
 
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(8, 8, 10, 0.84)",
+    backgroundColor: "rgba(5,5,7,0.89)",
   },
 
-  scrollContent: {
+  safeArea: {
+    flex: 1,
+  },
+
+  content: {
     paddingHorizontal: 17,
-    paddingTop: 53,
-    paddingBottom: 100,
+    paddingTop: 10,
+    paddingBottom: 30,
   },
 
   // HEADER
-  header: {
+  topHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 19,
+    justifyContent: "space-between",
+    marginBottom: 20,
   },
 
-  greeting: {
-    color: COLORS.red,
+  brand: {
+    color: C.red,
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 3,
+    marginBottom: 5,
+  },
+
+  welcome: {
+    color: C.white,
+    fontSize: 25,
+    fontWeight: "900",
+  },
+
+  date: {
+    color: C.muted,
     fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 2,
-    marginBottom: 7,
+    marginTop: 5,
   },
 
-  headerTitle: {
-    color: COLORS.white,
-    fontSize: 24,
-    fontWeight: "800",
-    letterSpacing: -0.7,
-  },
-
-  headerSubtitle: {
-    color: COLORS.muted,
-    fontSize: 13,
-    marginTop: 6,
-  },
-
-  headerIcon: {
-    width: 42,
-    height: 42,
+  addButton: {
+    height: 43,
+    width: 43,
     borderRadius: 14,
-    backgroundColor: "rgba(240,68,82,0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(240,68,82,0.25)",
+    backgroundColor: C.red,
     alignItems: "center",
     justifyContent: "center",
+    elevation: 6,
+    shadowColor: C.red,
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
   },
 
-  // PROGRESS CARD
-  progressCard: {
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    borderRadius: 19,
-    padding: 16,
-    marginBottom: 24,
+  // DAILY FOCUS
+  hero: {
+    backgroundColor: C.red,
+    borderRadius: 22,
+    padding: 17,
+    marginBottom: 23,
+    overflow: "hidden",
+    elevation: 6,
+    shadowColor: C.red,
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
   },
 
-  progressTop: {
+  heroGlow: {
+    position: "absolute",
+    width: 170,
+    height: 170,
+    borderRadius: 100,
+    backgroundColor: "rgba(255,255,255,0.08)",
+    right: -70,
+    top: -85,
+  },
+
+  heroHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
   },
 
-  progressTitleContainer: {
+  heroLabel: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
+    gap: 7,
   },
 
-  progressIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 13,
-    backgroundColor: "rgba(240,68,82,0.13)",
-    alignItems: "center",
-    justifyContent: "center",
+  heroLabelText: {
+    color: C.white,
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 1.5,
   },
 
-  progressTitle: {
-    color: COLORS.white,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-
-  progressSubtitle: {
-    color: COLORS.muted,
-    fontSize: 11,
-    marginTop: 4,
-  },
-
-  todayBadge: {
-    backgroundColor: "rgba(240,68,82,0.13)",
-    borderRadius: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-  },
-
-  todayBadgeText: {
-    color: COLORS.red,
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
-  },
-
-  progressBottom: {
+  liveBadge: {
     flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(0,0,0,0.16)",
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 20,
+  },
+
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 5,
+    backgroundColor: C.white,
+  },
+
+  liveText: {
+    color: C.white,
+    fontSize: 8,
+    fontWeight: "900",
+  },
+
+  heroMain: {
+    flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "center",
     marginTop: 19,
-    marginBottom: 15,
+    marginBottom: 17,
   },
 
-  progressMessage: {
-    color: COLORS.white,
-    fontSize: 19,
-    fontWeight: "800",
+  heroText: {
+    flex: 1,
   },
 
-  progressDescription: {
-    color: COLORS.muted,
-    fontSize: 12,
-    marginTop: 6,
+  heroHeading: {
+    color: C.white,
+    fontSize: 27,
+    lineHeight: 32,
+    fontWeight: "900",
+  },
+
+  heroDescription: {
+    color: "rgba(255,255,255,0.82)",
+    fontSize: 10,
+    marginTop: 7,
   },
 
   progressCircle: {
-    width: 43,
-    height: 43,
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: COLORS.red,
-    alignItems: "center",
+    height: 88,
+    width: 88,
+    borderRadius: 50,
+    borderWidth: 6,
+    borderColor: "rgba(255,255,255,0.4)",
+    backgroundColor: "rgba(0,0,0,0.13)",
     justifyContent: "center",
+    alignItems: "center",
   },
 
-  progressCircleText: {
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: "800",
+  progressPercent: {
+    color: C.white,
+    fontSize: 22,
+    fontWeight: "900",
   },
 
-  progressTrack: {
-    height: 6,
+  progressSmall: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 7,
+    fontWeight: "900",
+    letterSpacing: 1,
+  },
+
+  heroTrack: {
+    height: 5,
+    backgroundColor: "rgba(0,0,0,0.2)",
     borderRadius: 10,
-    backgroundColor: "#39393E",
     overflow: "hidden",
   },
 
-  progressFill: {
-    width: "65%",
+  heroTrackFill: {
     height: "100%",
+    backgroundColor: C.white,
     borderRadius: 10,
-    backgroundColor: COLORS.red,
   },
 
-  progressFootnote: {
-    color: COLORS.darkMuted,
-    fontSize: 10,
-    marginTop: 9,
+  heroFooter: {
+    marginTop: 13,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
   },
 
-  // SECTION HEADER
+  heroFooterNumber: {
+    color: C.white,
+    fontSize: 14,
+    fontWeight: "900",
+  },
+
+  heroFooterLabel: {
+    color: "rgba(255,255,255,0.8)",
+    fontSize: 9,
+    marginTop: 3,
+  },
+
+  heroActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+
+  heroAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: "rgba(0,0,0,0.2)",
+  },
+
+  heroActionText: {
+    color: C.white,
+    fontSize: 9,
+    fontWeight: "800",
+  },
+
+  // SECTION HEADERS
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    marginBottom: 11,
+    marginTop: 3,
   },
 
   sectionTitle: {
-    color: COLORS.white,
+    color: C.white,
     fontSize: 17,
-    fontWeight: "800",
+    fontWeight: "900",
   },
 
   sectionSubtitle: {
-    color: COLORS.muted,
-    fontSize: 12,
-    marginTop: 5,
-  },
-
-  sectionCount: {
-    width: 37,
-    height: 37,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.07)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  sectionCountText: {
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-
-  // DROPDOWN CARDS
-  sectionsContainer: {
-    gap: 9,
-  },
-
-  sectionCard: {
-    backgroundColor: "rgba(25,25,28,0.93)",
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.cardBorder,
-    overflow: "hidden",
-  },
-
-  expandedSectionCard: {
-    borderColor: "rgba(240,68,82,0.42)",
-  },
-
-  sectionPressable: {
-    minHeight: 68,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-
-  sectionLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    flex: 1,
-  },
-
-  sectionIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: "rgba(255,255,255,0.07)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  activeSectionIcon: {
-    backgroundColor: "rgba(240,68,82,0.13)",
-  },
-
-  sectionTextContainer: {
-    marginLeft: 12,
-    flex: 1,
-  },
-
-  sectionItemTitle: {
-    color: COLORS.white,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  sectionItemSubtitle: {
-    color: COLORS.muted,
+    color: C.muted,
     fontSize: 10,
     marginTop: 4,
   },
 
-  sectionRight: {
+  
+// AT A GLANCE - LARGE SYMMETRICAL DESIGN
+
+glancePanel: {
+  backgroundColor: "#111114",
+  borderRadius: 22,
+  padding: 15,
+  marginBottom: 24,
+  borderWidth: 1,
+  borderColor: "rgba(240,68,82,0.25)",
+  shadowColor: "#F04452",
+  shadowOffset: { width: 0, height: 5 },
+  shadowOpacity: 0.16,
+  shadowRadius: 12,
+  elevation: 5,
+},
+
+statsGrid: {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  justifyContent: "space-between",
+},
+
+statCard: {
+  width: "48%",
+  height: 105,
+  backgroundColor: "#0a0708",
+  borderRadius: 17,
+  paddingHorizontal: 15,
+  paddingVertical: 14,
+  marginBottom: 10,
+  borderWidth: 1,
+  borderColor: "rgba(240,68,82,0.16)",
+  justifyContent: "space-between",
+},
+
+statTop: {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+},
+
+statValue: {
+  color: "#FFFFFF",
+  fontSize: 29,
+  fontWeight: "900",
+  letterSpacing: -1,
+},
+
+statTitle: {
+  color: "#C2AEB0",
+  fontSize: 10,
+  fontWeight: "800",
+  letterSpacing: 0.6,
+},
+
+glanceFooter: {
+  flexDirection: "row",
+  justifyContent: "space-between",
+  alignItems: "center",
+  borderTopWidth: 1,
+  borderTopColor: "rgba(255,255,255,0.09)",
+  paddingTop: 12,
+  marginTop: 3,
+},
+
+glanceFooterText: {
+  color: "#A99B9D",
+  fontSize: 10,
+  fontWeight: "700",
+},
+
+glanceFooterLabel: {
+  color: "#F04452",
+  fontSize: 9,
+  fontWeight: "900",
+  letterSpacing: 1.5,
+},
+
+  // ACTIVITY CONTAINER
+  componentCard: {
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.border,
+    borderRadius: 16,
+    padding: 9,
+    marginBottom: 18,
+    overflow: "hidden",
+  },
+
+  // DROPDOWN CARDS
+  dropdownCard: {
+    backgroundColor: C.surface,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: C.border,
+    marginBottom: 11,
+    overflow: "hidden",
+  },
+
+  dropdownHeader: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    marginLeft: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    minHeight: 67,
   },
 
-  sectionNumber: {
-    color: COLORS.darkMuted,
-    fontSize: 10,
-    fontWeight: "700",
-  },
-
-  expandedContent: {
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.08)",
-    padding: 11,
-  },
-
-  componentContainer: {
-    width: "100%",
-  },
-
-  // AI INSIGHTS
-  insightsCard: {
-    backgroundColor: "rgba(255,255,255,0.035)",
-    borderRadius: 15,
-    padding: 15,
-  },
-
-  insightIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 14,
-    backgroundColor: "rgba(240,68,82,0.13)",
+  dropdownIcon: {
+    height: 37,
+    width: 37,
+    borderRadius: 11,
+    backgroundColor: "rgba(240,68,82,0.12)",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 14,
+    marginRight: 11,
   },
 
-  insightHeading: {
-    color: COLORS.white,
-    fontSize: 16,
-    fontWeight: "800",
-  },
-
-  insightDescription: {
-    color: COLORS.muted,
-    fontSize: 12,
-    lineHeight: 20,
-    marginTop: 8,
-  },
-
-  insightDivider: {
-    height: 1,
-    backgroundColor: COLORS.cardBorder,
-    marginVertical: 15,
-  },
-
-  insightSuggestion: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 9,
-  },
-
-  suggestionText: {
-    color: "#D4D4D8",
-    fontSize: 12,
-    lineHeight: 19,
+  dropdownText: {
     flex: 1,
   },
 
-  askAIButton: {
-    backgroundColor: COLORS.red,
-    borderRadius: 11,
-    height: 43,
-    marginTop: 17,
-    flexDirection: "row",
+  dropdownTitle: {
+    color: C.white,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  dropdownSubtitle: {
+    color: C.muted,
+    fontSize: 9,
+    marginTop: 4,
+  },
+
+  dropdownArrow: {
+    height: 30,
+    width: 30,
+    borderRadius: 9,
+    backgroundColor: C.surface2,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
+    marginLeft: 8,
   },
 
-  askAIText: {
-    color: COLORS.white,
-    fontSize: 13,
-    fontWeight: "800",
+  dropdownContent: {
+    paddingHorizontal: 11,
+    paddingBottom: 12,
   },
 
-  sampleNote: {
-    color: COLORS.darkMuted,
-    fontSize: 10,
-    lineHeight: 15,
-    marginTop: 10,
+  dropdownDivider: {
+    height: 1,
+    backgroundColor: C.border,
+    marginBottom: 12,
   },
 
-  // BOTTOM
-  bottomMessage: {
+  // FOOTER
+  footer: {
     alignItems: "center",
-    marginTop: 22,
+    marginTop: 12,
+    paddingTop: 15,
+    borderTopWidth: 1,
+    borderTopColor: C.border,
   },
 
-  bottomMessageText: {
-    color: COLORS.darkMuted,
+  footerBrand: {
+    color: C.red,
     fontSize: 11,
-  },
-
-  bottomBrand: {
-    color: COLORS.white,
-    fontSize: 10,
     fontWeight: "900",
     letterSpacing: 3,
-    marginTop: 7,
   },
 
-  // FLOATING BUTTON
-  floatingButton: {
-    position: "absolute",
-    bottom: 24,
-    right: 20,
-    height: 53,
-    paddingHorizontal: 19,
-    borderRadius: 17,
-    backgroundColor: COLORS.red,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 9,
-    elevation: 8,
-    shadowColor: COLORS.red,
-    shadowOffset: {
-      width: 0,
-      height: 5,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-  },
-
-  floatingButtonText: {
-    color: COLORS.white,
-    fontSize: 13,
+  footerText: {
+    color: "#77777F",
+    fontSize: 8,
     fontWeight: "800",
+    letterSpacing: 1,
+    marginTop: 6,
   },
 });

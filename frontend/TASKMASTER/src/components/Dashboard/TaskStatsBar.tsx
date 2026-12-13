@@ -1,24 +1,17 @@
 
-import React from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
 } from "react-native";
-
+import { useFocusEffect } from "expo-router";
 import Svg, { Circle } from "react-native-svg";
 
-// --------------------------------------------------
-// TYPES & COLORS
-// --------------------------------------------------
-
-interface TaskStatsBarProps {
-  total: number;
-  priority: number;
-  finished: number;
-  pending: number;
-  failed: number;
-}
+import {
+  DashboardTask,
+  getDashboardTasks,
+} from "@/services/dashboardTaskService";
 
 const WHITE = "#FFFFFF";
 
@@ -45,9 +38,13 @@ const stats = [
   },
 ] as const;
 
-// --------------------------------------------------
-// CIRCULAR PROGRESS
-// --------------------------------------------------
+type StatsValues = {
+  total: number;
+  priority: number;
+  finished: number;
+  pending: number;
+  failed: number;
+};
 
 function CircularProgress({
   value,
@@ -64,10 +61,7 @@ function CircularProgress({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
 
-  const progress = Math.min(
-    Math.max(percentage, 0),
-    100
-  );
+  const progress = Math.min(Math.max(percentage, 0), 100);
 
   return (
     <View style={{ width: size, height: size }}>
@@ -91,8 +85,7 @@ function CircularProgress({
           fill="none"
           strokeDasharray={`${circumference} ${circumference}`}
           strokeDashoffset={
-            circumference -
-            (progress / 100) * circumference
+            circumference - (progress / 100) * circumference
           }
           rotation="-90"
           origin={`${size / 2}, ${size / 2}`}
@@ -117,44 +110,65 @@ function CircularProgress({
   );
 }
 
-// --------------------------------------------------
-// MAIN COMPONENT
-// --------------------------------------------------
+export default function TaskStatsBar() {
+  const [tasks, setTasks] = useState<DashboardTask[]>([]);
+  const [loading, setLoading] = useState(true);
 
-export default function TaskStatsBar({
-  total,
-  priority,
-  finished,
-  pending,
-  failed,
-}: TaskStatsBarProps) {
+  const loadTasks = useCallback(async () => {
+    try {
+      const data = await getDashboardTasks();
+      setTasks(data);
+    } catch (error) {
+      console.log("TASK STATISTICS ERROR:", error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const values: Record<string, number> = {
-    priority,
-    finished,
-    pending,
-    failed,
-  };
+  useFocusEffect(
+    useCallback(() => {
+      loadTasks();
+    }, [loadTasks])
+  );
+
+  const values: StatsValues = useMemo(() => {
+    return {
+      total: tasks.length,
+
+      priority: tasks.filter((task) =>
+        ["high", "urgent"].includes(task.priority?.toLowerCase())
+      ).length,
+
+      finished: tasks.filter(
+        (task) => task.status?.toLowerCase() === "completed"
+      ).length,
+
+      pending: tasks.filter(
+        (task) => task.status?.toLowerCase() === "pending"
+      ).length,
+
+      failed: tasks.filter(
+        (task) => task.status?.toLowerCase() === "failed"
+      ).length,
+    };
+  }, [tasks]);
 
   const getPercentage = (value: number) => {
-    return total > 0
-      ? Math.round((value / total) * 100)
+    return values.total > 0
+      ? Math.round((value / values.total) * 100)
       : 0;
   };
 
   return (
     <View style={styles.container}>
-
-      {/* HEADING */}
-
       <View style={styles.heading}>
         <View>
-          <Text style={styles.title}>
-            Task Statistics
-          </Text>
+          <Text style={styles.title}>Task Statistics</Text>
 
           <Text style={styles.description}>
-            Your productivity overview
+            {loading
+              ? "Loading your productivity..."
+              : "Your productivity overview"}
           </Text>
         </View>
 
@@ -167,20 +181,15 @@ export default function TaskStatsBar({
         </View>
       </View>
 
-      {/* STATISTICS LAYOUT */}
-
       <View style={styles.statsLayout}>
-
-        {/* TOTAL CARD */}
-
         <View style={styles.totalCard}>
           <Text style={styles.totalLabel}>
             TOTAL TASKS
           </Text>
 
           <CircularProgress
-            value={total}
-            percentage={total > 0 ? 100 : 0}
+            value={values.total}
+            percentage={values.total > 0 ? 100 : 0}
             color={WHITE}
             size={105}
           />
@@ -190,47 +199,39 @@ export default function TaskStatsBar({
           </Text>
         </View>
 
-        {/* STATISTICS GRID */}
-
         <View style={styles.grid}>
-          {stats.map((stat) => (
-            <View
-              key={stat.key}
-              style={styles.gridCard}
-            >
-              <CircularProgress
-                value={values[stat.key]}
-                percentage={getPercentage(
-                  values[stat.key]
-                )}
-                color={stat.color}
-                size={59}
-              />
+          {stats.map((stat) => {
+            const value = values[stat.key];
 
-              <Text style={styles.gridLabel}>
-                {stat.label}
-              </Text>
-            </View>
-          ))}
+            return (
+              <View
+                key={stat.key}
+                style={styles.gridCard}
+              >
+                <CircularProgress
+                  value={value}
+                  percentage={getPercentage(value)}
+                  color={stat.color}
+                  size={59}
+                />
+
+                <Text style={styles.gridLabel}>
+                  {stat.label}
+                </Text>
+              </View>
+            );
+          })}
         </View>
-
       </View>
     </View>
   );
 }
 
-// --------------------------------------------------
-// STYLES
-// --------------------------------------------------
-
 const styles = StyleSheet.create({
-
   container: {
     width: "100%",
     marginVertical: 8,
   },
-
-  // HEADING
 
   heading: {
     flexDirection: "row",
@@ -251,8 +252,6 @@ const styles = StyleSheet.create({
     fontSize: 9,
     marginTop: 3,
   },
-
-  // BADGE
 
   badge: {
     flexDirection: "row",
@@ -280,15 +279,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
 
-  // MAIN LAYOUT
-
   statsLayout: {
     flexDirection: "row",
     gap: 8,
     minHeight: 155,
   },
-
-  // TOTAL CARD
 
   totalCard: {
     flex: 1,
@@ -296,10 +291,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 8,
-
     borderRadius: 15,
     backgroundColor: "#171717",
-
     borderWidth: 1,
     borderColor: "#454545",
   },
@@ -318,8 +311,6 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
 
-  // GRID
-
   grid: {
     flex: 1.25,
     minWidth: 0,
@@ -332,14 +323,11 @@ const styles = StyleSheet.create({
     width: "48%",
     flexGrow: 1,
     minWidth: 0,
-
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 5,
-
     borderRadius: 13,
     backgroundColor: "#202020",
-
     borderWidth: 1,
     borderColor: "#383838",
   },
@@ -350,8 +338,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginTop: 4,
   },
-
-  // CIRCLE CENTER
 
   circleCenter: {
     position: "absolute",
@@ -375,5 +361,4 @@ const styles = StyleSheet.create({
     marginTop: 1,
     fontWeight: "600",
   },
-
 });
