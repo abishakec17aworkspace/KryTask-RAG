@@ -37,6 +37,10 @@ import {
 
 import { getDatabase } from "../../database/localDatabase";
 
+import {
+  restoreTasksFromServer,
+} from "../../services/syncService";
+
 // --------------------------------------------------
 // COLORS
 // --------------------------------------------------
@@ -65,6 +69,7 @@ type TaskPriority = "low" | "medium" | "high" | "urgent";
 type Task = {
   id: string;
   user_id: string;
+  server_id?: string | null;
   title: string;
   description: string | null;
   task_date: string;
@@ -202,7 +207,9 @@ const getUserId = async (): Promise<string> => {
 
     return String(decoded.sub);
   } catch {
-    throw new Error("Unable to identify your account. Please log in again.");
+    throw new Error(
+      "Unable to identify your account. Please log in again."
+    );
   }
 };
 
@@ -210,7 +217,9 @@ const getUserId = async (): Promise<string> => {
 // LOAD LOCAL TASKS
 // --------------------------------------------------
 
-const getLocalTasks = async (userId: string): Promise<Task[]> => {
+const getLocalTasks = async (
+  userId: string
+): Promise<Task[]> => {
   const db = await getDatabase();
 
   const result = await db.getAllAsync<Task>(
@@ -252,7 +261,17 @@ const updateLocalTaskStatus = async (
     [status, now, taskId, userId]
   );
 
-  // Queue the status update for future synchronization.
+  // Remove an older pending status update for this task.
+  await db.runAsync(
+    `
+      DELETE FROM sync_queue
+      WHERE task_id = ?
+        AND user_id = ?
+        AND operation = 'update'
+    `,
+    [taskId, userId]
+  );
+
   await db.runAsync(
     `
       INSERT INTO sync_queue (
@@ -260,9 +279,10 @@ const updateLocalTaskStatus = async (
         user_id,
         operation,
         payload,
-        created_at
+        created_at,
+        retry_count
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, 0)
     `,
     [
       taskId,
@@ -310,26 +330,53 @@ export default function TasksScreen() {
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
 
   // ------------------------------------------------
-  // LOAD TASKS FROM SQLITE
+  // RESTORE CLOUD TASKS + LOAD SQLITE
   // ------------------------------------------------
 
   const loadTasks = useCallback(async (showLoader = true) => {
     try {
-      if (showLoader) setLoading(true);
+      if (showLoader) {
+        setLoading(true);
+      }
 
       setError(null);
 
+      // 1. Identify the logged-in user.
       const userId = await getUserId();
 
+      // 2. Restore tasks from Supabase.
+      // Cloud tasks that still exist are downloaded again.
+      try {
+        const restoreResult = await restoreTasksFromServer(userId);
+
+        console.log(
+          "TASK RESTORATION RESULT:",
+          restoreResult
+        );
+      } catch (syncError) {
+        // Cloud unavailable? Existing SQLite tasks can still display.
+        console.log(
+          "CLOUD RESTORATION UNAVAILABLE:",
+          syncError
+        );
+      }
+
+      // 3. Load tasks from SQLite.
       const localTasks = await getLocalTasks(userId);
 
+      // 4. Update the Timeline.
       setTasks(localTasks);
 
+      console.log(
+        "TASKS LOADED FROM SQLITE:",
+        localTasks.length
+      );
+
     } catch (err: any) {
-      console.log("LOCAL TASK FETCH ERROR:", err);
+      console.log("TASK RESTORE / LOAD ERROR:", err);
 
       setError(
-        err?.message || "Unable to load your local tasks."
+        err?.message || "Unable to load your tasks."
       );
 
     } finally {
@@ -357,9 +404,6 @@ export default function TasksScreen() {
       new Set(tasks.map((task) => task.task_date))
     ).sort((a, b) => a.localeCompare(b));
   }, [tasks]);
-
-  // Prefer today's date if it has tasks.
-  // Otherwise select the earliest available scheduled date.
 
   const activeDate = availableDates.includes(selectedDate)
     ? selectedDate
@@ -669,11 +713,11 @@ export default function TasksScreen() {
       <ActivityIndicator size="large" color={COLORS.red} />
 
       <Text style={styles.stateTitle}>
-        Loading your tasks...
+        Restoring Your Tasks...
       </Text>
 
       <Text style={styles.stateDescription}>
-        Reading your locally saved tasks.
+        Fetching your saved tasks and updating your local database.
       </Text>
     </View>
   );
@@ -687,7 +731,7 @@ export default function TasksScreen() {
       <ListTodo size={28} color={COLORS.red} />
 
       <Text style={styles.emptyTitle}>
-        Unable to Load Tasks
+        Unable to Restore Tasks
       </Text>
 
       <Text style={styles.emptyDescription}>
@@ -719,7 +763,7 @@ export default function TasksScreen() {
 
       <Text style={styles.emptyDescription}>
         {availableDates.length === 0
-          ? "You haven't created any tasks yet."
+          ? "No tasks were found in your cloud database."
           : "There are no tasks scheduled for this date."}
       </Text>
 
@@ -1182,8 +1226,7 @@ const styles = StyleSheet.create({
   },
 
   completedTitle: {
-    color: "#929292",
-    textDecorationLine: "line-through",
+    color: "#6eca18",
   },
 
   description: {

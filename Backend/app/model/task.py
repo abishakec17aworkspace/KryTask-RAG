@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     func,
+    Index,
 )
 
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -23,14 +24,12 @@ class Task(Base):
 
     __tablename__ = "tasks"
 
-    # Primary Key
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
     )
 
-    # User relationship
     user_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("user_profiles.id", ondelete="CASCADE"),
@@ -49,7 +48,7 @@ class Task(Base):
         nullable=True,
     )
 
-    # Scheduling information
+    # Scheduling
     task_date: Mapped[date] = mapped_column(
         Date,
         nullable=False,
@@ -83,6 +82,13 @@ class Task(Base):
         nullable=False,
     )
 
+    # Completion tracking
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -96,3 +102,13 @@ class Task(Base):
         onupdate=func.now(),
         nullable=False,
     )
+
+
+Index(
+    "tasks_completed_cleanup_idx",
+    Task.completed_at,
+    postgresql_where=(
+        (Task.status == "completed")
+        & (Task.completed_at.is_not(None))
+    ),
+)

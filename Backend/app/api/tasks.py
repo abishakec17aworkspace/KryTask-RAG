@@ -1,13 +1,22 @@
 
 import uuid
-from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import date, datetime, timezone
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    status,
+)
+
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import get_db
 from app.core.security import get_current_user
+
+from app.core.validators import validate_task_date
 
 from app.model import Task
 
@@ -25,7 +34,7 @@ router = APIRouter(
 
 
 # ==========================================
-# HELPER: GET TASK BELONGING TO CURRENT USER
+# HELPER: GET CURRENT USER'S TASK
 # ==========================================
 
 def get_user_task(
@@ -33,6 +42,7 @@ def get_user_task(
     user_id: uuid.UUID,
     db: Session
 ):
+
     task = (
         db.query(Task)
         .filter(
@@ -69,6 +79,9 @@ def create_task(
     user_id = uuid.UUID(str(current_user.id))
 
     try:
+
+        validate_task_date(data.task_date)
+
         new_task = Task(
             user_id=user_id,
             title=data.title,
@@ -78,7 +91,8 @@ def create_task(
             end_time=data.end_time,
             priority=data.priority,
             category=data.category,
-            status="pending"
+            status="pending",
+            completed_at=None
         )
 
         db.add(new_task)
@@ -87,10 +101,18 @@ def create_task(
 
         return new_task
 
+    except HTTPException:
+        db.rollback()
+        raise
+
     except SQLAlchemyError as error:
+
         db.rollback()
 
-        print("Task creation database error:", repr(error))
+        print(
+            "Task creation database error:",
+            repr(error)
+        )
 
         raise HTTPException(
             status_code=500,
@@ -99,7 +121,7 @@ def create_task(
 
 
 # ==========================================
-# 2. GET ALL TASKS FOR CURRENT USER
+# 2. GET ALL TASKS
 # ==========================================
 
 @router.get(
@@ -115,13 +137,14 @@ def get_tasks(
     user_id = uuid.UUID(str(current_user.id))
 
     try:
+
         query = (
             db.query(Task)
             .filter(Task.user_id == user_id)
         )
 
-        # Optional calendar date filter
         if task_date is not None:
+
             query = query.filter(
                 Task.task_date == task_date
             )
@@ -139,7 +162,11 @@ def get_tasks(
         return tasks
 
     except SQLAlchemyError as error:
-        print("Task retrieval database error:", repr(error))
+
+        print(
+            "Task retrieval database error:",
+            repr(error)
+        )
 
         raise HTTPException(
             status_code=500,
@@ -148,7 +175,7 @@ def get_tasks(
 
 
 # ==========================================
-# 3. GET ONE TASK
+# 3. GET SINGLE TASK
 # ==========================================
 
 @router.get(
@@ -188,6 +215,7 @@ def update_task(
     user_id = uuid.UUID(str(current_user.id))
 
     try:
+
         task = get_user_task(
             task_id=task_id,
             user_id=user_id,
@@ -199,12 +227,12 @@ def update_task(
         )
 
         if not updates:
+
             raise HTTPException(
                 status_code=400,
                 detail="No update information provided"
             )
 
-        # Prevent null values for required database columns
         required_fields = {
             "title",
             "task_date",
@@ -213,13 +241,44 @@ def update_task(
         }
 
         for field in required_fields:
-            if field in updates and updates[field] is None:
+
+            if (
+                field in updates
+                and updates[field] is None
+            ):
+
                 raise HTTPException(
                     status_code=422,
                     detail=f"{field} cannot be null"
                 )
 
+        # Validate updated date
+        if "task_date" in updates:
+
+            validate_task_date(
+                updates["task_date"]
+            )
+
+        # Completion timestamp management
+        if "status" in updates:
+
+            new_status = updates["status"]
+
+            if new_status == "completed":
+
+                if task.status != "completed":
+
+                    task.completed_at = datetime.now(
+                        timezone.utc
+                    )
+
+            else:
+
+                task.completed_at = None
+
+        # Apply remaining changes
         for field, value in updates.items():
+
             setattr(task, field, value)
 
         db.commit()
@@ -228,13 +287,18 @@ def update_task(
         return task
 
     except HTTPException:
+
         db.rollback()
         raise
 
     except SQLAlchemyError as error:
+
         db.rollback()
 
-        print("Task update database error:", repr(error))
+        print(
+            "Task update database error:",
+            repr(error)
+        )
 
         raise HTTPException(
             status_code=500,
@@ -246,7 +310,10 @@ def update_task(
 # 5. DELETE TASK
 # ==========================================
 
-@router.delete("/{task_id}")
+@router.delete(
+    "/{task_id}",
+    status_code=status.HTTP_200_OK
+)
 def delete_task(
     task_id: uuid.UUID,
     current_user=Depends(get_current_user),
@@ -256,6 +323,7 @@ def delete_task(
     user_id = uuid.UUID(str(current_user.id))
 
     try:
+
         task = get_user_task(
             task_id=task_id,
             user_id=user_id,
@@ -266,20 +334,77 @@ def delete_task(
         db.commit()
 
         return {
+            "success": True,
             "message": "Task deleted successfully",
             "task_id": str(task_id)
         }
 
     except HTTPException:
+
         db.rollback()
         raise
 
     except SQLAlchemyError as error:
+
         db.rollback()
 
-        print("Task deletion database error:", repr(error))
+        print(
+            "Task deletion database error:",
+            repr(error)
+        )
 
         raise HTTPException(
             status_code=500,
             detail="Unable to delete task"
+        )
+
+
+# ==========================================
+# DELETE ALL TASKS FOR CURRENT USER
+# ==========================================
+
+@router.delete(
+    "/all",
+    status_code=status.HTTP_200_OK
+)
+def delete_all_tasks(
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    user_id = uuid.UUID(str(current_user.id))
+
+    try:
+        # Fetch only this user's tasks.
+        user_tasks = (
+            db.query(Task)
+            .filter(Task.user_id == user_id)
+            .all()
+        )
+
+        deleted_count = len(user_tasks)
+
+        # Delete through the ORM so configured ORM relationships
+        # and cascades can be applied.
+        for task in user_tasks:
+            db.delete(task)
+
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "All tasks deleted successfully.",
+            "deleted_count": deleted_count
+        }
+
+    except SQLAlchemyError as error:
+        db.rollback()
+
+        print(
+            "Bulk task deletion database error:",
+            repr(error)
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to delete all tasks"
         )

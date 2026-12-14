@@ -83,7 +83,7 @@ export default function AIGenerationScreen() {
             <Text style={styles.heading}>Kry AI Assistant</Text>
 
             <View style={styles.statusRow}>
-              <View style={styles.onlineDot} />
+              {/* <View style={styles.onlineDot} /> */}
               <Text style={styles.statusText}>Ready to assist</Text>
             </View>
           </View>

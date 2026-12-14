@@ -1,14 +1,10 @@
 
 from datetime import date, time, datetime
 from typing import Literal
-
 from uuid import UUID
+
 from pydantic import BaseModel, Field, ConfigDict
 
-
-# ==========================================
-# CREATE TASK
-# ==========================================
 
 class TaskCreate(BaseModel):
 
@@ -36,10 +32,6 @@ class TaskCreate(BaseModel):
         max_length=50
     )
 
-
-# ==========================================
-# UPDATE TASK
-# ==========================================
 
 class TaskUpdate(BaseModel):
 
@@ -75,10 +67,6 @@ class TaskUpdate(BaseModel):
     ] | None = None
 
 
-# ==========================================
-# TASK RESPONSE
-# ==========================================
-
 class TaskResponse(BaseModel):
 
     id: UUID
@@ -95,6 +83,8 @@ class TaskResponse(BaseModel):
     priority: str
     category: str | None
     status: str
+
+    completed_at: datetime | None = None
 
     created_at: datetime
     updated_at: datetime
