@@ -2,6 +2,7 @@
 import React, {
   useCallback,
   useState,
+  useMemo,
 } from "react";
 
 import {
@@ -35,6 +36,11 @@ import {
   Flag,
   RefreshCw,
   Plus,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  TrendingUp,
+  Lightbulb,
 } from "lucide-react-native";
 
 import Svg, {
@@ -44,6 +50,7 @@ import Svg, {
 import {
   getTasksByDate,
   updateLocalTaskStatus,
+  deleteLocalTask,
   LocalTask,
 } from "@/services/localTaskService";
 
@@ -169,9 +176,7 @@ const getStartTime = (task: LocalTask): string => {
 // PRIORITY HELPERS
 // ============================================
 
-const formatPriority = (
-  priority: Priority
-): string => {
+const formatPriority = (priority: Priority): string => {
   switch (priority) {
     case "urgent":
       return "Urgent";
@@ -191,9 +196,9 @@ const getPriorityColor = (priority: Priority) => {
     case "high":
       return "#F04452";
     case "medium":
-      return "#E5A0A5";
+      return "#D89A9F";
     default:
-      return "#A1A1AA";
+      return "#929292";
   }
 };
 
@@ -265,17 +270,20 @@ function CompletionCircle({
 
 export default function TodayTasksScreen() {
   const router = useRouter();
-
   const today = getLocalDate();
 
   const [tasks, setTasks] = useState<LocalTask[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
 
+  // Daily Progress dropdown only
+  const [showDailyProgress, setShowDailyProgress] = useState(false);
+
   // ==========================================
-  // LOAD TASKS FROM SQLITE
+  // LOAD TASKS
   // ==========================================
 
   const loadTasks = useCallback(async (refresh = false) => {
@@ -295,7 +303,6 @@ export default function TodayTasksScreen() {
         today
       );
 
-      // Sort by start time.
       const sortedTasks = [...localTasks].sort((a, b) => {
         return (a.start_time || "99:99").localeCompare(
           b.start_time || "99:99"
@@ -304,10 +311,7 @@ export default function TodayTasksScreen() {
 
       setTasks(sortedTasks);
 
-      console.log(
-        "TODAY TASKS LOADED FROM SQLITE:",
-        sortedTasks
-      );
+      console.log("TODAY TASKS LOADED:", sortedTasks);
     } catch (error: any) {
       console.log("TODAY TASK LOAD ERROR:", error);
 
@@ -320,7 +324,6 @@ export default function TodayTasksScreen() {
     }
   }, [today]);
 
-  // Reload every time this screen becomes active.
   useFocusEffect(
     useCallback(() => {
       loadTasks();
@@ -340,7 +343,7 @@ export default function TodayTasksScreen() {
   // ==========================================
 
   const toggleTask = async (task: LocalTask) => {
-    if (updatingId) return;
+    if (updatingId || deletingId) return;
 
     const newStatus =
       task.status === "completed"
@@ -352,7 +355,6 @@ export default function TodayTasksScreen() {
 
       const userId = await getAuthenticatedUserId();
 
-      // Update SQLite and add operation to sync queue.
       const updatedTask = await updateLocalTaskStatus(
         userId,
         task.id,
@@ -367,10 +369,7 @@ export default function TodayTasksScreen() {
         )
       );
 
-      console.log(
-        "LOCAL TASK STATUS UPDATED:",
-        updatedTask
-      );
+      console.log("TASK STATUS UPDATED:", updatedTask);
     } catch (error: any) {
       Alert.alert(
         "Update failed",
@@ -379,6 +378,55 @@ export default function TodayTasksScreen() {
     } finally {
       setUpdatingId(null);
     }
+  };
+
+  // ==========================================
+  // DELETE TASK
+  // ==========================================
+
+  const confirmDeleteTask = async (task: LocalTask) => {
+    if (updatingId || deletingId) return;
+
+    try {
+      setDeletingId(task.id);
+
+      const userId = await getAuthenticatedUserId();
+
+      await deleteLocalTask(userId, task.id);
+
+      setTasks(previous =>
+        previous.filter(item => item.id !== task.id)
+      );
+
+      console.log("TASK DELETED:", task.id);
+    } catch (error: any) {
+      Alert.alert(
+        "Delete failed",
+        error?.message || "Unable to delete task."
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const askDeleteTask = (task: LocalTask) => {
+    Alert.alert(
+      "Delete task?",
+      `Are you sure you want to delete "${task.title}"?`,
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void confirmDeleteTask(task);
+          },
+        },
+      ]
+    );
   };
 
   // ==========================================
@@ -403,6 +451,110 @@ export default function TodayTasksScreen() {
     task => task.status === "pending"
   ).length;
 
+  const failedCount = tasks.filter(
+    task => task.status === "failed"
+  ).length;
+
+  // ==========================================
+  // AI SUGGESTIONS
+  // ==========================================
+
+  const aiSuggestions = useMemo(() => {
+    const suggestions: {
+      id: string;
+      title: string;
+      message: string;
+      type: "priority" | "success" | "progress" | "tip";
+    }[] = [];
+
+    if (tasks.length === 0) {
+      suggestions.push({
+        id: "empty",
+        title: "Let's plan your day!",
+        message:
+          "You don't have any tasks scheduled today. Add your first task and start building a productive routine.",
+        type: "tip",
+      });
+
+      return suggestions;
+    }
+
+    const pendingPriorityTasks = priorityTasks.filter(
+      task => task.status === "pending"
+    );
+
+    if (pendingPriorityTasks.length > 0) {
+      suggestions.push({
+        id: "priority",
+        title: "Your priority needs attention",
+        message:
+          `You have ${pendingPriorityTasks.length} high or urgent task(s) waiting. Try completing your most important task first to make your day easier.`,
+        type: "priority",
+      });
+    }
+
+    if (completedCount > 0) {
+      suggestions.push({
+        id: "success",
+        title: "You're making progress!",
+        message:
+          `You've already completed ${completedCount} task(s) today. Keep this momentum going and take your next task one step at a time.`,
+        type: "success",
+      });
+    }
+
+    if (pendingCount > 0) {
+      suggestions.push({
+        id: "progress",
+        title: "A little focus goes a long way",
+        message:
+          `You still have ${pendingCount} pending task(s). Avoid multitasking and focus on finishing one task before moving to the next.`,
+        type: "progress",
+      });
+    }
+
+    if (failedCount > 0) {
+      suggestions.push({
+        id: "failed",
+        title: "Review tasks that need attention",
+        message:
+          `You have ${failedCount} failed task(s). Take a moment to review them and decide whether to reschedule or retry.`,
+        type: "tip",
+      });
+    }
+
+    if (
+      tasks.length > 0 &&
+      completedCount === tasks.length
+    ) {
+      suggestions.unshift({
+        id: "all-completed",
+        title: "Excellent work! You're all done!",
+        message:
+          "You've completed every task scheduled for today. Take a well-deserved break and celebrate your progress!",
+        type: "success",
+      });
+    }
+
+    if (suggestions.length === 0) {
+      suggestions.push({
+        id: "steady",
+        title: "Stay consistent",
+        message:
+          "Your tasks are on track. Keep following your schedule and maintain your focus throughout the day.",
+        type: "tip",
+      });
+    }
+
+    return suggestions.slice(0, 3);
+  }, [
+    tasks,
+    priorityTasks,
+    completedCount,
+    pendingCount,
+    failedCount,
+  ]);
+
   // ==========================================
   // UI
   // ==========================================
@@ -422,7 +574,6 @@ export default function TodayTasksScreen() {
             />
           }
         >
-
           {/* HEADER */}
 
           <View style={styles.header}>
@@ -430,7 +581,7 @@ export default function TodayTasksScreen() {
               onPress={() => router.back()}
               style={styles.backButton}
             >
-              <ArrowLeft size={20} color={COLORS.white} />
+              <ArrowLeft size={19} color={COLORS.white} />
             </Pressable>
 
             <View style={styles.headerTextContainer}>
@@ -444,15 +595,15 @@ export default function TodayTasksScreen() {
             </View>
 
             <View style={styles.headerAccent}>
-              <CalendarDays size={19} color={COLORS.red} />
+              <CalendarDays size={18} color={COLORS.red} />
             </View>
           </View>
 
-          {/* DATE CARD */}
+          {/* DATE */}
 
           <View style={styles.dateCard}>
             <View style={styles.dateIcon}>
-              <CalendarDays size={21} color={COLORS.red} />
+              <CalendarDays size={19} color={COLORS.red} />
             </View>
 
             <View style={{ flex: 1 }}>
@@ -473,7 +624,7 @@ export default function TodayTasksScreen() {
             <View style={styles.dateAccent} />
           </View>
 
-          {/* LOADING */}
+          {/* LOADING / ERROR */}
 
           {isLoading ? (
             <View style={styles.stateContainer}>
@@ -483,12 +634,12 @@ export default function TodayTasksScreen() {
               />
 
               <Text style={styles.stateText}>
-                Loading today's tasks from SQLite...
+                Loading today's tasks...
               </Text>
             </View>
           ) : loadError ? (
             <View style={styles.stateContainer}>
-              <RefreshCw size={28} color={COLORS.red} />
+              <RefreshCw size={27} color={COLORS.red} />
 
               <Text style={styles.emptyTitle}>
                 Unable to load tasks
@@ -509,63 +660,205 @@ export default function TodayTasksScreen() {
             </View>
           ) : (
             <>
+              {/* DAILY PROGRESS DROPDOWN */}
 
-              {/* DAILY PROGRESS */}
+              <Pressable
+                style={styles.dropdownHeader}
+                onPress={() =>
+                  setShowDailyProgress(previous => !previous)
+                }
+              >
+                <View style={styles.dropdownHeaderLeft}>
+                  <View style={styles.dropdownIcon}>
+                    <CalendarDays size={16} color={COLORS.red} />
+                  </View>
 
-              <View style={styles.sectionHeading}>
-                <Text style={styles.sectionTitle}>
-                  Daily Progress
-                </Text>
-
-                <Text style={styles.sectionCaption}>
-                  YOUR OVERVIEW
-                </Text>
-              </View>
-
-              <View style={styles.miniStatsContainer}>
-                <View style={styles.miniStatCard}>
-                  <View style={styles.miniStatInfo}>
-                    <Text style={styles.miniStatLabel}>
-                      TOTAL TASKS
+                  <View>
+                    <Text style={styles.sectionTitle}>
+                      Daily Progress
                     </Text>
 
-                    <Text style={styles.miniStatNumber}>
-                      {tasks.length}
+                    <Text style={styles.dropdownSubtitle}>
+                      Your daily task overview
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.dropdownRight}>
+                  <Text style={styles.dropdownCount}>
+                    {completedCount}/{tasks.length}
+                  </Text>
+
+                  {showDailyProgress ? (
+                    <ChevronUp size={18} color={COLORS.muted} />
+                  ) : (
+                    <ChevronDown size={18} color={COLORS.muted} />
+                  )}
+                </View>
+              </Pressable>
+
+              {showDailyProgress && (
+                <View style={styles.dropdownContent}>
+                  <View style={styles.sectionHeading}>
+                    <Text style={styles.sectionTitle}>
+                      Daily Progress
                     </Text>
 
-                    <Text style={styles.miniStatSubtext}>
-                      {completedCount} completed
+                    <Text style={styles.sectionCaption}>
+                      YOUR OVERVIEW
                     </Text>
                   </View>
 
-                  <CompletionCircle
-                    completed={completedCount}
-                    total={tasks.length}
-                    color={COLORS.red}
-                  />
+                  <View style={styles.miniStatsContainer}>
+                    <View style={styles.miniStatCard}>
+                      <View style={styles.miniStatInfo}>
+                        <Text style={styles.miniStatLabel}>
+                          TOTAL TASKS
+                        </Text>
+
+                        <Text style={styles.miniStatNumber}>
+                          {tasks.length}
+                        </Text>
+
+                        <Text style={styles.miniStatSubtext}>
+                          {completedCount} completed
+                        </Text>
+                      </View>
+
+                      <CompletionCircle
+                        completed={completedCount}
+                        total={tasks.length}
+                        color={COLORS.red}
+                      />
+                    </View>
+
+                    <View style={styles.miniStatCard}>
+                      <View style={styles.miniStatInfo}>
+                        <Text style={styles.miniStatLabel}>
+                          PRIORITY TASKS
+                        </Text>
+
+                        <Text style={styles.miniStatNumber}>
+                          {priorityTasks.length}
+                        </Text>
+
+                        <Text style={styles.miniStatSubtext}>
+                          {completedPriorityCount} completed
+                        </Text>
+                      </View>
+
+                      <CompletionCircle
+                        completed={completedPriorityCount}
+                        total={priorityTasks.length}
+                        color={COLORS.white}
+                      />
+                    </View>
+                  </View>
                 </View>
+              )}
 
-                <View style={styles.miniStatCard}>
-                  <View style={styles.miniStatInfo}>
-                    <Text style={styles.miniStatLabel}>
-                      PRIORITY TASKS
-                    </Text>
+              {/* AI SUGGESTIONS - AUTOMATIC MESSAGES */}
 
-                    <Text style={styles.miniStatNumber}>
-                      {priorityTasks.length}
-                    </Text>
+              <View style={styles.suggestionsSection}>
+                <View style={styles.suggestionsHeading}>
+                  <View style={styles.suggestionsHeadingLeft}>
+                    <View style={styles.aiHeadingIcon}>
+                      <Sparkles size={17} color={COLORS.red} />
+                    </View>
 
-                    <Text style={styles.miniStatSubtext}>
-                      {completedPriorityCount} completed
-                    </Text>
+                    <View>
+                      <Text style={styles.sectionTitle}>
+                        Suggestions for You
+                      </Text>
+
+                      <Text style={styles.suggestionsSubtitle}>
+                        AI insights based on your daily tasks
+                      </Text>
+                    </View>
                   </View>
 
-                  <CompletionCircle
-                    completed={completedPriorityCount}
-                    total={priorityTasks.length}
-                    color={COLORS.white}
-                  />
+                  <View style={styles.aiBadge}>
+                    <Sparkles size={10} color={COLORS.red} />
+
+                    <Text style={styles.aiBadgeText}>
+                      KRY AI
+                    </Text>
+                  </View>
                 </View>
+
+                {aiSuggestions.map((suggestion, index) => {
+                  const isSuccess =
+                    suggestion.type === "success";
+
+                  const isPriority =
+                    suggestion.type === "priority";
+
+                  const Icon = isSuccess
+                    ? CheckCircle2
+                    : isPriority
+                    ? Flag
+                    : index === 0
+                    ? Sparkles
+                    : Lightbulb;
+
+                  const iconColor = isSuccess
+                    ? COLORS.green
+                    : isPriority
+                    ? COLORS.red
+                    : COLORS.white;
+
+                  return (
+                    <View
+                      key={suggestion.id}
+                      style={styles.aiSuggestionCard}
+                    >
+                      <View style={styles.aiSuggestionTop}>
+                        <View
+                          style={[
+                            styles.suggestionIcon,
+                            isSuccess && styles.successSuggestionIcon,
+                          ]}
+                        >
+                          <Icon
+                            size={17}
+                            color={iconColor}
+                          />
+                        </View>
+
+                        <View style={styles.suggestionContent}>
+                          <View style={styles.aiMessageLabelRow}>
+                            <Text style={styles.suggestionTitle}>
+                              {suggestion.title}
+                            </Text>
+
+                            <Text style={styles.aiMessageLabel}>
+                              {isSuccess
+                                ? "POSITIVE"
+                                : isPriority
+                                ? "PRIORITY"
+                                : "AI TIP"}
+                            </Text>
+                          </View>
+
+                          <Text style={styles.suggestionDescription}>
+                            {suggestion.message}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.aiMessageFooter}>
+                        <Sparkles
+                          size={10}
+                          color={COLORS.red}
+                        />
+
+                        <Text style={styles.aiMessageFooterText}>
+                          Kry AI · Daily Insight
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })}
               </View>
 
               {/* TIMELINE HEADING */}
@@ -592,7 +885,7 @@ export default function TodayTasksScreen() {
                 <View style={styles.emptyContainer}>
                   <View style={styles.emptyIcon}>
                     <CalendarDays
-                      size={27}
+                      size={25}
                       color={COLORS.red}
                     />
                   </View>
@@ -632,6 +925,9 @@ export default function TodayTasksScreen() {
                     const isUpdating =
                       updatingId === task.id;
 
+                    const isDeleting =
+                      deletingId === task.id;
+
                     return (
                       <View
                         key={task.id}
@@ -645,7 +941,7 @@ export default function TodayTasksScreen() {
                           </Text>
                         </View>
 
-                        {/* TIMELINE TRACK */}
+                        {/* TIMELINE */}
 
                         <View style={styles.timelineTrack}>
                           <View
@@ -656,7 +952,7 @@ export default function TodayTasksScreen() {
                           >
                             {completed && (
                               <Check
-                                size={9}
+                                size={8}
                                 color={COLORS.white}
                               />
                             )}
@@ -667,39 +963,72 @@ export default function TodayTasksScreen() {
                           )}
                         </View>
 
-                        {/* TASK DETAILS */}
+                        {/* TASK CARD */}
 
-                        <View style={styles.taskContent}>
+                        <View
+                          style={[
+                            styles.taskContent,
+                            completed && styles.completedTaskContent,
+                          ]}
+                        >
                           <View style={styles.taskTopRow}>
-                            <View style={styles.categoryBadge}>
+                            <View style={styles.categoryRow}>
+                              <View
+                                style={[
+                                  styles.priorityIndicator,
+                                  { backgroundColor: priorityColor },
+                                ]}
+                              />
+
                               <Text style={styles.categoryText}>
                                 {(task.category || "Other").toUpperCase()}
                               </Text>
                             </View>
 
-                            <Pressable
-                              onPress={() => toggleTask(task)}
-                              disabled={!!updatingId}
-                              hitSlop={10}
-                              style={styles.completionButton}
-                            >
-                              {isUpdating ? (
-                                <ActivityIndicator
-                                  size="small"
-                                  color={COLORS.red}
-                                />
-                              ) : completed ? (
-                                <CheckCircle2
-                                  size={19}
-                                  color={COLORS.red}
-                                />
-                              ) : (
-                                <Circle
-                                  size={19}
-                                  color={COLORS.subtle}
-                                />
-                              )}
-                            </Pressable>
+                            <View style={styles.taskActions}>
+                              <Pressable
+                                onPress={() => toggleTask(task)}
+                                disabled={!!updatingId || !!deletingId}
+                                hitSlop={8}
+                                style={styles.actionButton}
+                              >
+                                {isUpdating ? (
+                                  <ActivityIndicator
+                                    size="small"
+                                    color={COLORS.red}
+                                  />
+                                ) : completed ? (
+                                  <CheckCircle2
+                                    size={17}
+                                    color="#269B58"
+                                  />
+                                ) : (
+                                  <Circle
+                                    size={17}
+                                    color="#777777"
+                                  />
+                                )}
+                              </Pressable>
+
+                              <Pressable
+                                onPress={() => askDeleteTask(task)}
+                                disabled={!!updatingId || !!deletingId}
+                                hitSlop={8}
+                                style={styles.actionButton}
+                              >
+                                {isDeleting ? (
+                                  <ActivityIndicator
+                                    size="small"
+                                    color={COLORS.red}
+                                  />
+                                ) : (
+                                  <Trash2
+                                    size={15}
+                                    color="#777777"
+                                  />
+                                )}
+                              </Pressable>
+                            </View>
                           </View>
 
                           <Text
@@ -712,36 +1041,59 @@ export default function TodayTasksScreen() {
                           </Text>
 
                           {task.description ? (
-                            <Text style={styles.taskDescription}>
+                            <Text
+                              numberOfLines={2}
+                              style={[
+                                styles.taskDescription,
+                                completed && styles.completedDescription,
+                              ]}
+                            >
                               {task.description}
                             </Text>
                           ) : null}
 
-                          <View style={styles.taskDetails}>
+                          <View style={styles.taskInfoRow}>
                             <Clock3
-                              size={12}
-                              color={COLORS.subtle}
+                              size={11}
+                              color="#777777"
                             />
 
                             <Text style={styles.taskDetailText}>
                               {formatTaskTime(task)}
                             </Text>
+
+                            <View style={styles.infoDivider} />
+
+                            <Flag
+                              size={11}
+                              color={priorityColor}
+                            />
+
+                            <Text
+                              style={[
+                                styles.priorityText,
+                                { color: priorityColor },
+                              ]}
+                            >
+                              {formatPriority(task.priority)}
+                            </Text>
                           </View>
 
-                          <View style={styles.taskBottomRow}>
-                            <View style={styles.priorityRow}>
-                              <Flag
-                                size={12}
-                                color={priorityColor}
+                          <View style={styles.taskFooter}>
+                            <View style={styles.syncRow}>
+                              <View
+                                style={[
+                                  styles.syncDot,
+                                  task.sync_status === "synced"
+                                    ? styles.syncedDot
+                                    : styles.pendingDot,
+                                ]}
                               />
 
-                              <Text
-                                style={[
-                                  styles.priorityText,
-                                  { color: priorityColor },
-                                ]}
-                              >
-                                {formatPriority(task.priority)} Priority
+                              <Text style={styles.syncText}>
+                                {task.sync_status === "synced"
+                                  ? "Synced"
+                                  : "Waiting to sync"}
                               </Text>
                             </View>
 
@@ -757,115 +1109,10 @@ export default function TodayTasksScreen() {
                               </Text>
                             )}
                           </View>
-
-                          {/* LOCAL SYNC STATUS */}
-
-                          <View style={styles.syncRow}>
-                            <View
-                              style={[
-                                styles.syncDot,
-                                task.sync_status === "synced"
-                                  ? styles.syncedDot
-                                  : styles.pendingDot,
-                              ]}
-                            />
-
-                            <Text style={styles.syncText}>
-                              {task.sync_status === "synced"
-                                ? "Synced"
-                                : "Saved locally · Waiting to sync"}
-                            </Text>
-                          </View>
-
-                          {!isLast && (
-                            <View style={styles.taskSeparator} />
-                          )}
                         </View>
                       </View>
                     );
                   })}
-                </View>
-              )}
-
-              {/* SUGGESTIONS */}
-
-              <View style={styles.suggestionsHeading}>
-                <View>
-                  <Text style={styles.sectionTitle}>
-                    Suggestions for You
-                  </Text>
-
-                  <Text style={styles.timelineSubtitle}>
-                    A little guidance for a productive day
-                  </Text>
-                </View>
-
-                <View style={styles.timelineIcon}>
-                  <Sparkles size={17} color={COLORS.red} />
-                </View>
-              </View>
-
-              {priorityTasks.length > 0 && (
-                <View style={styles.suggestionCard}>
-                  <View style={styles.suggestionIcon}>
-                    <Flag size={19} color={COLORS.red} />
-                  </View>
-
-                  <View style={styles.suggestionContent}>
-                    <Text style={styles.suggestionTitle}>
-                      Focus on priority tasks
-                    </Text>
-
-                    <Text style={styles.suggestionDescription}>
-                      You have {priorityTasks.length} high or urgent
-                      priority task(s). Consider completing them first.
-                    </Text>
-                  </View>
-                </View>
-              )}
-
-              {completedCount === tasks.length &&
-                tasks.length > 0 && (
-                  <View style={styles.suggestionCard}>
-                    <View style={styles.suggestionIcon}>
-                      <CheckCircle2
-                        size={19}
-                        color={COLORS.green}
-                      />
-                    </View>
-
-                    <View style={styles.suggestionContent}>
-                      <Text style={styles.suggestionTitle}>
-                        Excellent work!
-                      </Text>
-
-                      <Text style={styles.suggestionDescription}>
-                        You have completed all your tasks for today.
-                        Keep up the great work.
-                      </Text>
-                    </View>
-                  </View>
-                )}
-
-              {pendingCount > 0 && (
-                <View style={styles.suggestionCard}>
-                  <View style={styles.suggestionIcon}>
-                    <Sparkles
-                      size={19}
-                      color={COLORS.red}
-                    />
-                  </View>
-
-                  <View style={styles.suggestionContent}>
-                    <Text style={styles.suggestionTitle}>
-                      Keep making progress
-                    </Text>
-
-                    <Text style={styles.suggestionDescription}>
-                      {pendingCount} task(s) remain incomplete.
-                      Take them one at a time.
-                    </Text>
-                  </View>
                 </View>
               )}
             </>
@@ -904,19 +1151,19 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 24,
+    marginBottom: 21,
   },
 
   backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+    width: 39,
+    height: 39,
+    borderRadius: 11,
     backgroundColor: COLORS.surfaceLight,
     borderWidth: 1,
     borderColor: COLORS.border,
     justifyContent: "center",
     alignItems: "center",
-    marginRight: 13,
+    marginRight: 12,
   },
 
   headerTextContainer: {
@@ -925,20 +1172,20 @@ const styles = StyleSheet.create({
 
   headerTitle: {
     color: COLORS.white,
-    fontSize: 21,
+    fontSize: 20,
     fontWeight: "800",
   },
 
   headerSubtitle: {
     color: COLORS.muted,
-    fontSize: 11,
-    marginTop: 5,
+    fontSize: 10,
+    marginTop: 4,
   },
 
   headerAccent: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 35,
+    height: 35,
+    borderRadius: 10,
     backgroundColor: COLORS.redSoft,
     alignItems: "center",
     justifyContent: "center",
@@ -950,19 +1197,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
-    padding: 15,
-    marginBottom: 25,
-    gap: 12,
+    borderRadius: 13,
+    padding: 12,
+    marginBottom: 23,
+    gap: 11,
     borderWidth: 1,
     borderColor: COLORS.border,
     overflow: "hidden",
   },
 
   dateIcon: {
-    width: 45,
-    height: 45,
-    borderRadius: 13,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     backgroundColor: COLORS.redSoft,
     justifyContent: "center",
     alignItems: "center",
@@ -970,14 +1217,14 @@ const styles = StyleSheet.create({
 
   dateTitle: {
     color: COLORS.white,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "700",
   },
 
   dateSubtitle: {
     color: COLORS.muted,
-    fontSize: 10,
-    marginTop: 5,
+    fontSize: 9,
+    marginTop: 4,
   },
 
   dateAccent: {
@@ -995,12 +1242,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 13,
+    marginBottom: 12,
   },
 
   sectionTitle: {
     color: COLORS.white,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "800",
   },
 
@@ -1011,23 +1258,77 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
 
+  // DROPDOWN
+
+  dropdownHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    marginBottom: 13,
+  },
+
+  dropdownHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    gap: 10,
+  },
+
+  dropdownIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.redSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  dropdownSubtitle: {
+    color: COLORS.muted,
+    fontSize: 8,
+    marginTop: 4,
+  },
+
+  dropdownRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+
+  dropdownCount: {
+    color: COLORS.red,
+    fontSize: 10,
+    fontWeight: "800",
+  },
+
+  dropdownContent: {
+    marginTop: -2,
+    marginBottom: 12,
+  },
+
   // STATS
 
   miniStatsContainer: {
     flexDirection: "row",
-    gap: 11,
-    marginBottom: 30,
+    gap: 10,
+    marginBottom: 10,
   },
 
   miniStatCard: {
     flex: 1,
-    minHeight: 100,
+    minHeight: 91,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 15,
-    paddingHorizontal: 12,
-    paddingVertical: 13,
+    borderRadius: 13,
+    paddingHorizontal: 10,
+    paddingVertical: 11,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1039,21 +1340,21 @@ const styles = StyleSheet.create({
 
   miniStatLabel: {
     color: COLORS.muted,
-    fontSize: 8,
+    fontSize: 7,
     fontWeight: "800",
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
 
   miniStatNumber: {
     color: COLORS.white,
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: "900",
-    marginTop: 5,
+    marginTop: 4,
   },
 
   miniStatSubtext: {
     color: COLORS.subtle,
-    fontSize: 9,
+    fontSize: 8,
     marginTop: 3,
   },
 
@@ -1072,26 +1373,160 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
 
+  // AI SUGGESTIONS
+
+  suggestionsSection: {
+    marginTop: 5,
+    marginBottom: 10,
+  },
+
+  suggestionsHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+
+  suggestionsHeadingLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+  },
+
+  aiHeadingIcon: {
+    width: 35,
+    height: 35,
+    borderRadius: 10,
+    backgroundColor: COLORS.redSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  suggestionsSubtitle: {
+    color: COLORS.muted,
+    fontSize: 8,
+    marginTop: 4,
+  },
+
+  aiBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: COLORS.redSoft,
+    borderWidth: 1,
+    borderColor: "#57282D",
+  },
+
+  aiBadgeText: {
+    color: COLORS.red,
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 0.6,
+  },
+
+  aiSuggestionCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 9,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: "hidden",
+  },
+
+  aiSuggestionTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+
+  suggestionIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: COLORS.redSoft,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  successSuggestionIcon: {
+    backgroundColor: "#183526",
+  },
+
+  suggestionContent: {
+    flex: 1,
+  },
+
+  aiMessageLabelRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 5,
+  },
+
+  suggestionTitle: {
+    color: COLORS.white,
+    fontSize: 11,
+    fontWeight: "800",
+    flex: 1,
+  },
+
+  aiMessageLabel: {
+    color: COLORS.red,
+    fontSize: 7,
+    fontWeight: "900",
+    letterSpacing: 0.6,
+  },
+
+  suggestionDescription: {
+    color: COLORS.muted,
+    fontSize: 9,
+    lineHeight: 15,
+    marginTop: 5,
+  },
+
+  aiMessageFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingTop: 8,
+    marginTop: 10,
+  },
+
+  aiMessageFooterText: {
+    color: COLORS.subtle,
+    fontSize: 8,
+    fontWeight: "600",
+  },
+
   // TIMELINE
 
   timelineHeading: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 25,
+    marginBottom: 17,
+    marginTop: 9,
   },
 
   timelineSubtitle: {
     color: COLORS.muted,
-    fontSize: 10,
-    marginTop: 5,
-    lineHeight: 15,
+    fontSize: 9,
+    marginTop: 4,
+    lineHeight: 14,
   },
 
   timelineIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
+    width: 33,
+    height: 33,
+    borderRadius: 10,
     backgroundColor: COLORS.redSoft,
     alignItems: "center",
     justifyContent: "center",
@@ -1099,35 +1534,35 @@ const styles = StyleSheet.create({
 
   timelineContainer: {
     paddingTop: 2,
-    marginBottom: 28,
+    marginBottom: 25,
   },
 
   timelineRow: {
     flexDirection: "row",
-    minHeight: 120,
+    alignItems: "stretch",
   },
 
   timeColumn: {
-    width: 69,
-    paddingTop: 2,
+    width: 65,
+    paddingTop: 13,
   },
 
   startTime: {
     color: COLORS.muted,
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: "700",
   },
 
   timelineTrack: {
-    width: 23,
+    width: 20,
     alignItems: "center",
   },
 
   timelineDot: {
-    width: 13,
-    height: 13,
-    borderRadius: 7,
-    borderWidth: 2,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 1.5,
     borderColor: COLORS.red,
     backgroundColor: COLORS.background,
     justifyContent: "center",
@@ -1136,145 +1571,169 @@ const styles = StyleSheet.create({
   },
 
   completedDot: {
-    backgroundColor: COLORS.red,
-    borderColor: COLORS.red,
+    backgroundColor: COLORS.green,
+    borderColor: COLORS.green,
   },
 
   timelineLine: {
     position: "absolute",
-    top: 13,
+    top: 12,
     bottom: 0,
-    width: 1.5,
+    width: 1,
     backgroundColor: "#393030",
   },
 
-  // TASK CONTENT
+  // WHITE TASK CARDS
 
   taskContent: {
     flex: 1,
-    marginLeft: 9,
-    paddingBottom: 18,
+    marginLeft: 7,
+    marginBottom: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#E5E5E5",
+  },
+
+  completedTaskContent: {
+    backgroundColor: "#F1F1F1",
+    borderColor: "#E0E0E0",
   },
 
   taskTopRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 9,
+    justifyContent: "space-between",
+    marginBottom: 6,
   },
 
-  categoryBadge: {
-    backgroundColor: COLORS.redSoft,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 5,
-  },
-
-  categoryText: {
-    color: "#FF8991",
-    fontSize: 8,
-    fontWeight: "900",
-    letterSpacing: 0.8,
-  },
-
-  completionButton: {
-    padding: 3,
-  },
-
-  taskTitle: {
-    color: COLORS.white,
-    fontSize: 13,
-    fontWeight: "700",
-    marginBottom: 9,
-  },
-
-  completedTitle: {
-    color: "#929292",
-    textDecorationLine: "line-through",
-  },
-
-  taskDescription: {
-    color: COLORS.muted,
-    fontSize: 10,
-    lineHeight: 16,
-    marginBottom: 9,
-  },
-
-  taskDetails: {
+  categoryRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    marginBottom: 10,
+  },
+
+  priorityIndicator: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+  },
+
+  categoryText: {
+    color: "#777777",
+    fontSize: 8,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+  },
+
+  taskActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+
+  actionButton: {
+    minWidth: 20,
+    minHeight: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  taskTitle: {
+    color: "#171717",
+    fontSize: 12,
+    fontWeight: "700",
+    marginBottom: 5,
+  },
+
+  completedTitle: {
+    color: "#888888",
+  },
+
+  taskDescription: {
+    color: "#666666",
+    fontSize: 9,
+    lineHeight: 14,
+    marginBottom: 7,
+  },
+
+  completedDescription: {
+    color: "#999999",
+  },
+
+  taskInfoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 2,
   },
 
   taskDetailText: {
-    color: COLORS.muted,
-    fontSize: 9,
+    color: "#666666",
+    fontSize: 8,
   },
 
-  taskBottomRow: {
+  infoDivider: {
+    width: 1,
+    height: 10,
+    backgroundColor: "#D0D0D0",
+    marginHorizontal: 3,
+  },
+
+  priorityText: {
+    fontSize: 8,
+    fontWeight: "700",
+  },
+
+  taskFooter: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    marginTop: 8,
+    paddingTop: 7,
+    borderTopWidth: 1,
+    borderTopColor: "#E5E5E5",
   },
 
-  priorityRow: {
+  syncRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
   },
 
-  priorityText: {
-    fontSize: 9,
-    fontWeight: "700",
+  syncDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+  },
+
+  syncedDot: {
+    backgroundColor: "#269B58",
+  },
+
+  pendingDot: {
+    backgroundColor: "#D89A9F",
+  },
+
+  syncText: {
+    color: "#888888",
+    fontSize: 8,
   },
 
   completedLabel: {
-    color: COLORS.green,
+    color: "#269B58",
     fontSize: 7,
-    fontWeight: "900",
-    letterSpacing: 0.7,
+    fontWeight: "800",
+    letterSpacing: 0.5,
   },
 
   failedLabel: {
     color: COLORS.red,
     fontSize: 7,
-    fontWeight: "900",
-    letterSpacing: 0.7,
-  },
-
-  taskSeparator: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginTop: 17,
-  },
-
-  // SYNC STATUS
-
-  syncRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: 9,
-  },
-
-  syncDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-
-  syncedDot: {
-    backgroundColor: COLORS.green,
-  },
-
-  pendingDot: {
-    backgroundColor: "#E5A0A5",
-  },
-
-  syncText: {
-    color: COLORS.subtle,
-    fontSize: 8,
+    fontWeight: "800",
+    letterSpacing: 0.5,
   },
 
   // LOADING
@@ -1282,75 +1741,75 @@ const styles = StyleSheet.create({
   stateContainer: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 55,
+    paddingVertical: 50,
     paddingHorizontal: 20,
   },
 
   stateText: {
     color: COLORS.muted,
-    fontSize: 11,
+    fontSize: 10,
     textAlign: "center",
-    marginTop: 12,
-    lineHeight: 18,
+    marginTop: 11,
+    lineHeight: 17,
   },
 
   // EMPTY STATE
 
   emptyContainer: {
     backgroundColor: COLORS.surface,
-    borderRadius: 16,
+    borderRadius: 13,
     borderWidth: 1,
     borderColor: COLORS.border,
     alignItems: "center",
-    padding: 25,
-    marginBottom: 28,
+    padding: 22,
+    marginBottom: 25,
   },
 
   emptyIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 18,
+    width: 50,
+    height: 50,
+    borderRadius: 15,
     backgroundColor: COLORS.redSoft,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 15,
+    marginBottom: 12,
   },
 
   emptyTitle: {
     color: COLORS.white,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "800",
-    marginTop: 13,
+    marginTop: 10,
   },
 
   emptyDescription: {
     color: COLORS.muted,
-    fontSize: 10,
-    lineHeight: 17,
+    fontSize: 9,
+    lineHeight: 16,
     textAlign: "center",
-    marginTop: 8,
+    marginTop: 7,
   },
 
   retryButton: {
     backgroundColor: COLORS.red,
-    borderRadius: 9,
-    paddingHorizontal: 23,
-    paddingVertical: 11,
-    marginTop: 18,
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    marginTop: 15,
   },
 
   retryButtonText: {
     color: COLORS.white,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "800",
   },
 
   addTaskButton: {
     backgroundColor: COLORS.red,
-    borderRadius: 9,
-    paddingHorizontal: 23,
-    paddingVertical: 11,
-    marginTop: 18,
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    marginTop: 15,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
@@ -1358,54 +1817,7 @@ const styles = StyleSheet.create({
 
   addTaskButtonText: {
     color: COLORS.white,
-    fontSize: 11,
-    fontWeight: "800",
-  },
-
-  // SUGGESTIONS
-
-  suggestionsHeading: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 16,
-    marginTop: 2,
-  },
-
-  suggestionCard: {
-    flexDirection: "row",
-    backgroundColor: COLORS.surface,
-    borderRadius: 15,
-    padding: 14,
-    marginBottom: 11,
-    gap: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-
-  suggestionIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 12,
-    backgroundColor: COLORS.redSoft,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  suggestionContent: {
-    flex: 1,
-  },
-
-  suggestionTitle: {
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: "800",
-  },
-
-  suggestionDescription: {
-    color: COLORS.muted,
     fontSize: 10,
-    lineHeight: 16,
-    marginTop: 6,
+    fontWeight: "800",
   },
 });

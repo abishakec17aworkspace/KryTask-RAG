@@ -14,7 +14,6 @@ async function openDatabase(): Promise<SQLite.SQLiteDatabase> {
   }
 
   database = await SQLite.openDatabaseAsync("kry_task.db");
-
   return database;
 }
 
@@ -30,7 +29,6 @@ export async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
   initializationPromise = (async () => {
     const db = await openDatabase();
 
-    // Enable SQLite settings.
     await db.execAsync(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
@@ -44,22 +42,16 @@ export async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY NOT NULL,
         user_id TEXT NOT NULL,
-
         title TEXT NOT NULL,
         description TEXT,
-
         task_date TEXT NOT NULL,
         start_time TEXT,
         end_time TEXT,
-
         priority TEXT NOT NULL DEFAULT 'medium',
         category TEXT,
-
         status TEXT NOT NULL DEFAULT 'pending',
-
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-
         sync_status TEXT NOT NULL DEFAULT 'pending',
         is_deleted INTEGER NOT NULL DEFAULT 0
       );
@@ -78,13 +70,10 @@ export async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     await db.execAsync(`
       CREATE TABLE IF NOT EXISTS sync_queue (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-
         task_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
-
         operation TEXT NOT NULL,
         payload TEXT,
-
         created_at TEXT NOT NULL,
         retry_count INTEGER NOT NULL DEFAULT 0
       );
@@ -95,6 +84,37 @@ export async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
       CREATE INDEX IF NOT EXISTS idx_sync_queue_task
       ON sync_queue(task_id);
     `);
+
+    // ========================================
+    // NOTIFICATIONS TABLE
+    // ========================================
+
+    // ========================================
+// NOTIFICATIONS TABLE
+// ========================================
+
+await db.execAsync(`
+  CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY NOT NULL,
+    task_id TEXT,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'reminder',
+    created_at TEXT NOT NULL,
+    scheduled_at TEXT,
+    is_dismissed INTEGER NOT NULL DEFAULT 0,
+    native_notification_id TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_notifications_created
+  ON notifications(created_at DESC);
+
+  CREATE INDEX IF NOT EXISTS idx_notifications_task
+  ON notifications(task_id);
+
+  CREATE INDEX IF NOT EXISTS idx_notifications_dismissed
+  ON notifications(is_dismissed);
+`);
 
     console.log("LOCAL DATABASE INITIALIZED SUCCESSFULLY");
 
@@ -116,9 +136,6 @@ export async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
 // ============================================
 // GET DATABASE
 // ============================================
-
-// Every service calling getDatabase()
-// automatically receives an initialized database.
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   return initializeDatabase();

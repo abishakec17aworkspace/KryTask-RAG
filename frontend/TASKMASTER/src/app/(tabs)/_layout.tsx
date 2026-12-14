@@ -6,12 +6,12 @@ import {
 } from "expo-router";
 
 import {
-  SafeAreaView,
-} from "react-native-safe-area-context";
-
-import {
   StyleSheet,
 } from "react-native";
+
+import {
+  SafeAreaView,
+} from "react-native-safe-area-context";
 
 import TopNavbar from "../../components/Navigation/TopNavbar";
 
@@ -21,29 +21,23 @@ export default function TabLayout() {
       style={styles.container}
       edges={["top"]}
     >
+      {/* Your custom navigation bar */}
       <TopNavbar />
 
+      {/* Tab Navigation */}
       <Tabs
-        initialRouteName="ai-generation"
+        initialRouteName="tasks"
         screenOptions={{
           headerShown: false,
-
           tabBarStyle: {
             display: "none",
           },
+          // swipeEnabled: false,
         }}
       >
-        <Tabs.Screen
-          name="ai-generation"
-        />
-
-        <Tabs.Screen
-          name="tasks"
-        />
-
-        <Tabs.Screen
-          name="index"
-        />
+        <Tabs.Screen name="ai-generation" />
+        <Tabs.Screen name="tasks" />
+        <Tabs.Screen name="index" />
       </Tabs>
     </SafeAreaView>
   );

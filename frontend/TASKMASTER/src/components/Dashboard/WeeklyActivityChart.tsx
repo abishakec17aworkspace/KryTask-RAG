@@ -1,5 +1,10 @@
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useMemo,
+  useState,
+} from "react";
+
 import {
   View,
   Text,
@@ -17,13 +22,27 @@ import {
   parseLocalDate,
 } from "@/services/dashboardTaskService";
 
+// ============================================
+// COLORS
+// ============================================
+
 const RED = "#F04452";
 const WHITE = "#FFFFFF";
+const MUTED = "#A1A1AA";
+const GRID = "#333333";
+
+// ============================================
+// TYPES
+// ============================================
 
 type WeeklyPoint = {
   value: number;
-  label: string;
+  label?: string;
 };
+
+// ============================================
+// GET CURRENT WEEK DATES
+// ============================================
 
 function getWeekDates() {
   const todayString = getIndiaDateString();
@@ -54,15 +73,24 @@ function getWeekDates() {
   });
 }
 
+// ============================================
+// COMPONENT
+// ============================================
+
 export default function WeeklyActivityChart() {
   const { width } = useWindowDimensions();
 
   const [tasks, setTasks] = useState<DashboardTask[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // ------------------------------------------
+  // LOAD TASKS
+  // ------------------------------------------
+
   const loadTasks = useCallback(async () => {
     try {
       const data = await getDashboardTasks();
+
       setTasks(data);
     } catch (error) {
       console.log("WEEKLY ACTIVITY ERROR:", error);
@@ -77,40 +105,96 @@ export default function WeeklyActivityChart() {
     }, [loadTasks])
   );
 
-  const weekDates = useMemo(() => getWeekDates(), [tasks]);
+  // ------------------------------------------
+  // WEEK DATES
+  // ------------------------------------------
+
+  const weekDates = useMemo(() => {
+    return getWeekDates();
+  }, []);
+
+  // ------------------------------------------
+  // WEEKLY TASKS
+  // ------------------------------------------
+
+  const weeklyTasks = useMemo(() => {
+    const weekDateSet = new Set(
+      weekDates.map((day) => day.dateString)
+    );
+
+    return tasks.filter((task) =>
+      weekDateSet.has(task.task_date)
+    );
+  }, [tasks, weekDates]);
+
+  // ------------------------------------------
+  // COMPLETED DATA
+  // ------------------------------------------
 
   const completedData: WeeklyPoint[] = useMemo(() => {
-    return weekDates.map((day) => ({
-      label: day.label,
-      value: tasks.filter(
+    return weekDates.map((day) => {
+      const count = weeklyTasks.filter(
         (task) =>
           task.task_date === day.dateString &&
           task.status?.toLowerCase() === "completed"
-      ).length,
-    }));
-  }, [tasks, weekDates]);
+      ).length;
 
-  const pendingData = useMemo(() => {
-    return weekDates.map((day) => ({
-      value: tasks.filter(
+      return {
+        label: day.label,
+
+        // Keep chart points above the zero baseline.
+        value: Math.max(1, count),
+      };
+    });
+  }, [weeklyTasks, weekDates]);
+
+  // ------------------------------------------
+  // PENDING DATA
+  // ------------------------------------------
+
+  const pendingData: WeeklyPoint[] = useMemo(() => {
+    return weekDates.map((day) => {
+      const count = weeklyTasks.filter(
         (task) =>
           task.task_date === day.dateString &&
-          task.status?.toLowerCase() === "pending"
-      ).length,
-    }));
-  }, [tasks, weekDates]);
+          !["completed", "failed"].includes(
+            task.status?.toLowerCase() || ""
+          )
+      ).length;
 
-  const maxValue = Math.max(
-    4,
+      return {
+        value: Math.max(1, count),
+      };
+    });
+  }, [weeklyTasks, weekDates]);
+
+  // ------------------------------------------
+  // CHART VALUES
+  // ------------------------------------------
+
+  const maxDataValue = Math.max(
+    1,
     ...completedData.map((item) => item.value),
     ...pendingData.map((item) => item.value)
   );
 
-  const chartWidth = Math.max(240, width - 30 - 28 - 25);
+  // Keep enough room above the highest data point.
+  const maxValue = Math.max(4, maxDataValue + 1);
+
+  const noOfSections = 4;
+  const stepValue = Math.ceil(maxValue / noOfSections);
+  const chartMaxValue = stepValue * noOfSections;
+
+  const chartWidth = Math.max(240, width - 83);
   const spacing = (chartWidth - 30) / 6;
+
+  // ------------------------------------------
+  // UI
+  // ------------------------------------------
 
   return (
     <View style={styles.card}>
+      {/* HEADER */}
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>
@@ -129,9 +213,15 @@ export default function WeeklyActivityChart() {
         </Text>
       </View>
 
+      {/* LEGEND */}
       <View style={styles.legend}>
         <View style={styles.legendItem}>
-          <View style={styles.completedDot} />
+          <View
+            style={[
+              styles.legendDot,
+              { backgroundColor: WHITE },
+            ]}
+          />
 
           <Text style={styles.legendText}>
             Completed
@@ -139,7 +229,12 @@ export default function WeeklyActivityChart() {
         </View>
 
         <View style={styles.legendItem}>
-          <View style={styles.pendingDot} />
+          <View
+            style={[
+              styles.legendDot,
+              { backgroundColor: RED },
+            ]}
+          />
 
           <Text style={styles.legendText}>
             Pending
@@ -147,45 +242,72 @@ export default function WeeklyActivityChart() {
         </View>
       </View>
 
+      {/* CHART */}
       <View style={styles.chartContainer}>
         <LineChart
           data={completedData}
           data2={pendingData}
-          parentWidth={chartWidth}
+
           width={chartWidth}
-          height={120}
-          maxValue={maxValue}
-          noOfSections={4}
+          parentWidth={chartWidth}
+          height={150}
+
+          maxValue={chartMaxValue}
+          noOfSections={noOfSections}
+          stepValue={stepValue}
+
+          // IMPORTANT:
+          // Keep the bottom Y-axis baseline at zero.
+          yAxisOffset={0.5}
+
+          // Give the chart a little more top room.
+          yAxisExtraHeight={10}
+
           spacing={spacing}
           initialSpacing={15}
           endSpacing={15}
+
           color1={WHITE}
           color2={RED}
+
           thickness={2.5}
           thickness2={2.5}
+
           dataPointsColor1={WHITE}
           dataPointsColor2={RED}
           dataPointsRadius={3}
+
           yAxisTextStyle={{
-            color: "#A1A1AA",
+            color: MUTED,
             fontSize: 9,
           }}
+
           xAxisLabelTextStyle={{
             color: "#BDBDBD",
             fontSize: 10,
           }}
+
+          yAxisLabelWidth={25}
+
           xAxisColor="#454545"
+          xAxisThickness={1}
+
           yAxisColor="transparent"
-          rulesColor="#333333"
-          yAxisLabelWidth={20}
+          yAxisThickness={0}
+
+          rulesColor={GRID}
           rulesType="solid"
+          rulesThickness={1}
+
           hideDataPoints={false}
           curved
+
           isAnimated
           animationDuration={800}
         />
       </View>
 
+      {/* EMPTY STATE */}
       {!loading && tasks.length === 0 && (
         <Text style={styles.emptyText}>
           Create tasks to see your weekly activity.
@@ -195,87 +317,86 @@ export default function WeeklyActivityChart() {
   );
 }
 
+// ============================================
+// STYLES
+// ============================================
+
 const styles = StyleSheet.create({
   card: {
     width: "100%",
-    padding: 14,
+    backgroundColor: "#151518",
     borderRadius: 18,
-    backgroundColor: "#171719",
+    padding: 16,
     borderWidth: 1,
-    borderColor: "#353539",
+    borderColor: "rgba(255,255,255,0.08)",
     overflow: "hidden",
   },
 
   header: {
     flexDirection: "row",
-    alignItems: "center",
     justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 18,
   },
 
   title: {
-    fontSize: 15,
-    fontWeight: "bold",
     color: WHITE,
+    fontSize: 16,
+    fontWeight: "700",
   },
 
   subtitle: {
-    fontSize: 10,
-    color: "#999999",
-    marginTop: 4,
+    color: MUTED,
+    fontSize: 11,
+    marginTop: 5,
   },
 
   weekLabel: {
-    fontSize: 10,
-    color: "#FF7A83",
-    backgroundColor: "#321C1F",
-    paddingHorizontal: 9,
+    color: RED,
+    fontSize: 11,
+    fontWeight: "600",
+    backgroundColor: "rgba(240,68,82,0.10)",
+    paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: "#633037",
+    borderRadius: 8,
   },
 
   legend: {
     flexDirection: "row",
-    gap: 16,
-    marginTop: 14,
-    marginBottom: 8,
+    alignItems: "center",
+    gap: 18,
+    marginBottom: 12,
   },
 
   legendItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
   },
 
-  completedDot: {
+  legendDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: WHITE,
-  },
-
-  pendingDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: RED,
   },
 
   legendText: {
+    color: "#BDBDBD",
     fontSize: 10,
-    color: "#D0D0D0",
   },
 
   chartContainer: {
     width: "100%",
+    minHeight: 175,
+    justifyContent: "center",
     alignItems: "center",
-    marginTop: 2,
+    paddingTop: 5,
+    paddingBottom: 5,
   },
 
   emptyText: {
-    color: "#999999",
-    fontSize: 10,
+    color: MUTED,
+    fontSize: 11,
     textAlign: "center",
     marginTop: 10,
   },

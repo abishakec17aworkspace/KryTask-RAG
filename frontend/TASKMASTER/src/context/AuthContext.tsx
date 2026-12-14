@@ -19,6 +19,7 @@ type AuthStatus =
 
 interface AuthContextType {
   status: AuthStatus;
+  userId: string | null;
   checkAuth: () => Promise<boolean>;
 }
 
@@ -26,12 +27,26 @@ const AuthContext = createContext<AuthContextType | undefined>(
   undefined
 );
 
+function extractUserId(result: any): string | null {
+  const possibleId =
+    result?.user_id ??
+    result?.id ??
+    result?.user?.user_id ??
+    result?.user?.id ??
+    result?.data?.user_id ??
+    result?.data?.id ??
+    result?.data?.user?.id;
+
+  return possibleId != null ? String(possibleId) : null;
+}
+
 export function AuthProvider({
   children,
 }: {
   children: ReactNode;
 }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
+  const [userId, setUserId] = useState<string | null>(null);
 
   const checkAuth = useCallback(async (): Promise<boolean> => {
     try {
@@ -40,6 +55,7 @@ export function AuthProvider({
       );
 
       if (!accessToken) {
+        setUserId(null);
         setStatus("unauthenticated");
         return false;
       }
@@ -55,7 +71,6 @@ export function AuthProvider({
         }
       );
 
-      // Read response safely
       const responseText = await response.text();
 
       let result: any = {};
@@ -73,17 +88,16 @@ export function AuthProvider({
       console.log("AUTH VERIFICATION STATUS:", response.status);
       console.log("AUTH VERIFICATION RESPONSE:", result);
 
-      // Only clear tokens when authentication is rejected
       if (response.status === 401) {
         await SecureStore.deleteItemAsync("access_token");
         await SecureStore.deleteItemAsync("refresh_token");
 
+        setUserId(null);
         setStatus("unauthenticated");
+
         return false;
       }
 
-      // Other backend errors should not automatically
-      // delete the saved session.
       if (!response.ok) {
         throw new Error(
           result.detail ||
@@ -91,13 +105,24 @@ export function AuthProvider({
         );
       }
 
+      const authenticatedUserId = extractUserId(result);
+
+      if (!authenticatedUserId) {
+        throw new Error(
+          "User ID was not found in the /auth/me response."
+        );
+      }
+
+      setUserId(authenticatedUserId);
       setStatus("authenticated");
+
       return true;
 
     } catch (error) {
       console.log("Authentication error:", error);
 
       setStatus("error");
+
       return false;
     }
   }, []);
@@ -106,6 +131,7 @@ export function AuthProvider({
     <AuthContext.Provider
       value={{
         status,
+        userId,
         checkAuth,
       }}
     >

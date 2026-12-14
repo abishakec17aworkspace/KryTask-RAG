@@ -1,5 +1,6 @@
 
 import React, { useCallback, useState } from "react";
+
 import {
   View,
   Text,
@@ -24,7 +25,6 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   Sparkles,
-  ChevronRight,
   ChevronDown,
   ChevronUp,
   ListTodo,
@@ -40,6 +40,10 @@ import {
   getIndiaDateString,
 } from "@/services/dashboardTaskService";
 
+// ============================================
+// COLORS
+// ============================================
+
 const C = {
   black: "#09090B",
   surface: "#151518",
@@ -51,6 +55,10 @@ const C = {
   green: "#38C98A",
 };
 
+// ============================================
+// MAIN DASHBOARD
+// ============================================
+
 export default function Dashboard() {
   const router = useRouter();
 
@@ -61,9 +69,16 @@ export default function Dashboard() {
   const [calendarExpanded, setCalendarExpanded] = useState(false);
   const [performanceExpanded, setPerformanceExpanded] = useState(false);
 
+  // ==========================================
+  // LOAD TASKS
+  // ==========================================
+
   const loadTasks = useCallback(async () => {
     try {
+      setLoading(true);
+
       const result = await getDashboardTasks();
+
       setTasks(result);
     } catch (error) {
       console.log("Dashboard loading error:", error);
@@ -78,6 +93,10 @@ export default function Dashboard() {
     }, [loadTasks])
   );
 
+  // ==========================================
+  // TODAY'S TASKS
+  // ==========================================
+
   const today = getIndiaDateString();
 
   const todayTasks = tasks.filter(
@@ -85,11 +104,38 @@ export default function Dashboard() {
   );
 
   const todayCompleted = todayTasks.filter(
-    (task) => task.status?.toLowerCase() === "completed"
+    (task) =>
+      task.status?.toLowerCase() === "completed"
   ).length;
 
+  const todayPending = todayTasks.filter(
+    (task) =>
+      !["completed", "failed"].includes(
+        task.status?.toLowerCase() || ""
+      )
+  ).length;
+
+  const todayFailed = todayTasks.filter(
+    (task) =>
+      task.status?.toLowerCase() === "failed"
+  ).length;
+
+  const todayPriority = todayTasks.filter(
+    (task) =>
+      ["high", "urgent"].includes(
+        task.priority?.toLowerCase() || ""
+      )
+  ).length;
+
+  const todayTotal = todayTasks.length;
+
+  // ==========================================
+  // ENTIRE DATABASE STATISTICS
+  // ==========================================
+
   const completed = tasks.filter(
-    (task) => task.status?.toLowerCase() === "completed"
+    (task) =>
+      task.status?.toLowerCase() === "completed"
   ).length;
 
   const pending = tasks.filter(
@@ -100,20 +146,30 @@ export default function Dashboard() {
   ).length;
 
   const failed = tasks.filter(
-    (task) => task.status?.toLowerCase() === "failed"
+    (task) =>
+      task.status?.toLowerCase() === "failed"
   ).length;
 
-  const priority = tasks.filter((task) =>
-    ["high", "urgent"].includes(
-      task.priority?.toLowerCase() || ""
-    )
+  const priority = tasks.filter(
+    (task) =>
+      ["high", "urgent"].includes(
+        task.priority?.toLowerCase() || ""
+      )
   ).length;
 
   const total = tasks.length;
 
-  const progress = todayTasks.length
-    ? Math.round((todayCompleted / todayTasks.length) * 100)
+  // ==========================================
+  // TODAY'S PROGRESS
+  // ==========================================
+
+  const progress = todayTotal
+    ? Math.round((todayCompleted / todayTotal) * 100)
     : 0;
+
+  // ==========================================
+  // DATE LABEL
+  // ==========================================
 
   const dateLabel = new Date().toLocaleDateString("en-IN", {
     weekday: "long",
@@ -122,7 +178,10 @@ export default function Dashboard() {
     timeZone: "Asia/Kolkata",
   });
 
-  // Reusable compact statistic card
+  // ==========================================
+  // REUSABLE STAT CARD
+  // ==========================================
+
   const StatCard = ({
     title,
     value,
@@ -135,14 +194,22 @@ export default function Dashboard() {
     <View style={styles.statCard}>
       <View style={styles.statTop}>
         {icon}
-        <Text style={styles.statValue}>{value}</Text>
+
+        <Text style={styles.statValue}>
+          {value}
+        </Text>
       </View>
 
-      <Text style={styles.statTitle}>{title}</Text>
+      <Text style={styles.statTitle}>
+        {title}
+      </Text>
     </View>
   );
 
-  // Reusable dropdown header
+  // ==========================================
+  // REUSABLE DROPDOWN HEADER
+  // ==========================================
+
   const DropdownHeader = ({
     title,
     subtitle,
@@ -184,6 +251,10 @@ export default function Dashboard() {
     </Pressable>
   );
 
+  // ==========================================
+  // RENDER
+  // ==========================================
+
   return (
     <ImageBackground
       source={require("../../../assets/images/Viol.jpg")}
@@ -202,10 +273,16 @@ export default function Dashboard() {
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.content}
           >
-            {/* HEADER */}
+
+            {/* ==================================
+                HEADER
+            ================================== */}
+
             <View style={styles.topHeader}>
               <View>
-                <Text style={styles.brand}>KRY-TASK</Text>
+                <Text style={styles.brand}>
+                  KRY-TASK
+                </Text>
 
                 <Text style={styles.welcome}>
                   Your Workspace
@@ -224,7 +301,10 @@ export default function Dashboard() {
               </Pressable>
             </View>
 
-            {/* DAILY FOCUS */}
+            {/* ==================================
+                DAILY FOCUS
+            ================================== */}
+
             <View style={styles.hero}>
               <View style={styles.heroGlow} />
 
@@ -281,7 +361,7 @@ export default function Dashboard() {
               <View style={styles.heroFooter}>
                 <View>
                   <Text style={styles.heroFooterNumber}>
-                    {todayCompleted} / {todayTasks.length}
+                    {todayCompleted} / {todayTotal}
                   </Text>
 
                   <Text style={styles.heroFooterLabel}>
@@ -289,7 +369,6 @@ export default function Dashboard() {
                   </Text>
                 </View>
 
-                {/* BOTH BUTTONS HAVE THE SAME STYLE */}
                 <View style={styles.heroActions}>
                   <Pressable
                     style={styles.heroAction}
@@ -318,15 +397,87 @@ export default function Dashboard() {
               </View>
             </View>
 
-            {/* AT A GLANCE */}
+           
+
+            {/* ==================================
+                CALENDAR DROPDOWN
+                NOW DIRECTLY BELOW DAILY OVERVIEW
+            ================================== */}
+
+            <View style={styles.dropdownCard}>
+              <DropdownHeader
+                title="Calendar Overview"
+                subtitle="View your schedule and upcoming tasks"
+                icon={
+                  <CalendarDays size={19} color={C.red} />
+                }
+                expanded={calendarExpanded}
+                onPress={() =>
+                  setCalendarExpanded((previous) => !previous)
+                }
+              />
+
+              {calendarExpanded && (
+                <View style={styles.dropdownContent}>
+                  <View style={styles.dropdownDivider} />
+
+                  <CalendarSection />
+                </View>
+              )}
+            </View>
+
+            {/* ==================================
+                PERFORMANCE DETAILS
+                NOW DIRECTLY BELOW CALENDAR
+            ================================== */}
+
+            <View style={styles.dropdownCard}>
+              <DropdownHeader
+                title="Performance Details"
+                subtitle="Explore your complete task breakdown"
+                icon={
+                  <ChartNoAxesCombined size={19} color={C.red} />
+                }
+                expanded={performanceExpanded}
+                onPress={() =>
+                  setPerformanceExpanded((previous) => !previous)
+                }
+              />
+
+              {performanceExpanded && (
+                <View style={styles.dropdownContent}>
+                  <View style={styles.dropdownDivider} />
+
+                  {loading ? (
+                    <ActivityIndicator
+                      color={C.red}
+                      style={{ padding: 20 }}
+                    />
+                  ) : (
+                    <TaskStatsBar
+                      total={total}
+                      priority={priority}
+                      finished={completed}
+                      pending={pending}
+                      failed={failed}
+                    />
+                  )}
+                </View>
+              )}
+            </View>
+
+             {/* ==================================
+                TODAY'S TASK ANALYSIS
+            ================================== */}
+
             <View style={styles.sectionHeader}>
               <View>
                 <Text style={styles.sectionTitle}>
-                  At a Glance
+                  Today's Task Analysis
                 </Text>
 
                 <Text style={styles.sectionSubtitle}>
-                  Your productivity snapshot
+                  A breakdown of your tasks for today
                 </Text>
               </View>
 
@@ -340,56 +491,59 @@ export default function Dashboard() {
                   style={{ padding: 20 }}
                 />
               ) : (
-                <View style={styles.statsGrid}>
-                  <StatCard
-                    title="Total Tasks"
-                    value={total}
-                    icon={
-                      <Target size={18} color={C.red} />
-                    }
-                  />
+                <>
+                  <View style={styles.statsGrid}>
+                    <StatCard
+                      title="Today's Tasks"
+                      value={todayTotal}
+                      icon={
+                        <Target size={18} color={C.red} />
+                      }
+                    />
 
-                  <StatCard
-                    title="Completed"
-                    value={completed}
-                    icon={
-                      <CheckCircle2
-                        size={18}
-                        color={C.green}
-                      />
-                    }
-                  />
+                    <StatCard
+                      title="Completed"
+                      value={todayCompleted}
+                      icon={
+                        <CheckCircle2 size={18} color={C.green} />
+                      }
+                    />
 
-                  <StatCard
-                    title="Pending"
-                    value={pending}
-                    icon={
-                      <Clock3 size={18} color="#F5B942" />
-                    }
-                  />
+                    <StatCard
+                      title="Pending"
+                      value={todayPending}
+                      icon={
+                        <Clock3 size={18} color="#F5B942" />
+                      }
+                    />
 
-                  <StatCard
-                    title="Priority"
-                    value={priority}
-                    icon={
-                      <Flag size={18} color={C.red} />
-                    }
-                  />
-                </View>
+                    <StatCard
+                      title="Priority"
+                      value={todayPriority}
+                      icon={
+                        <Flag size={18} color={C.red} />
+                      }
+                    />
+                  </View>
+
+                  <View style={styles.glanceFooter}>
+                    <Text style={styles.glanceFooterText}>
+                      {todayFailed} failed tasks today
+                    </Text>
+
+                    <Text style={styles.glanceFooterLabel}>
+                      TODAY
+                    </Text>
+                  </View>
+                </>
               )}
-
-              <View style={styles.glanceFooter}>
-                <Text style={styles.glanceFooterText}>
-                  {failed} failed tasks need attention
-                </Text>
-
-                <Text style={styles.glanceFooterLabel}>
-                  KRY-TASK
-                </Text>
-              </View>
             </View>
 
-            {/* ACTIVITY OVERVIEW */}
+            {/* ==================================
+                ACTIVITY OVERVIEW
+                NOW AFTER CALENDAR AND PERFORMANCE
+            ================================== */}
+
             <View style={styles.sectionHeader}>
               <View>
                 <Text style={styles.sectionTitle}>
@@ -411,61 +565,10 @@ export default function Dashboard() {
               <WeeklyActivityChart />
             </View>
 
-            {/* CALENDAR DROPDOWN */}
-            <View style={styles.dropdownCard}>
-              <DropdownHeader
-                title="Calendar Overview"
-                subtitle="View your schedule and upcoming tasks"
-                icon={
-                  <CalendarDays size={19} color={C.red} />
-                }
-                expanded={calendarExpanded}
-                onPress={() =>
-                  setCalendarExpanded((previous) => !previous)
-                }
-              />
+            {/* ==================================
+                FOOTER
+            ================================== */}
 
-              {calendarExpanded && (
-                <View style={styles.dropdownContent}>
-                  <View style={styles.dropdownDivider} />
-                  <CalendarSection />
-                </View>
-              )}
-            </View>
-
-            {/* PERFORMANCE DROPDOWN */}
-            <View style={styles.dropdownCard}>
-              <DropdownHeader
-                title="Performance Details"
-                subtitle="Explore your complete task breakdown"
-                icon={
-                  <ChartNoAxesCombined
-                    size={19}
-                    color={C.red}
-                  />
-                }
-                expanded={performanceExpanded}
-                onPress={() =>
-                  setPerformanceExpanded((previous) => !previous)
-                }
-              />
-
-              {performanceExpanded && (
-                <View style={styles.dropdownContent}>
-                  <View style={styles.dropdownDivider} />
-
-                  <TaskStatsBar
-                    total={total}
-                    priority={priority}
-                    finished={completed}
-                    pending={pending}
-                    failed={failed}
-                  />
-                </View>
-              )}
-            </View>
-
-            {/* FOOTER */}
             <View style={styles.footer}>
               <Text style={styles.footerBrand}>
                 KRY-TASK
@@ -475,12 +578,17 @@ export default function Dashboard() {
                 ORGANIZE YOUR DAY. OWN YOUR PROGRESS.
               </Text>
             </View>
+
           </ScrollView>
         </SafeAreaView>
       </View>
     </ImageBackground>
   );
 }
+
+// ============================================
+// STYLES
+// ============================================
 
 const styles = StyleSheet.create({
   background: {
@@ -504,6 +612,7 @@ const styles = StyleSheet.create({
   },
 
   // HEADER
+
   topHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -545,6 +654,7 @@ const styles = StyleSheet.create({
   },
 
   // DAILY FOCUS
+
   hero: {
     backgroundColor: C.red,
     borderRadius: 22,
@@ -715,6 +825,7 @@ const styles = StyleSheet.create({
   },
 
   // SECTION HEADERS
+
   sectionHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -735,86 +846,86 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  
-// AT A GLANCE - LARGE SYMMETRICAL DESIGN
+  // TODAY'S TASK ANALYSIS
 
-glancePanel: {
-  backgroundColor: "#111114",
-  borderRadius: 22,
-  padding: 15,
-  marginBottom: 24,
-  borderWidth: 1,
-  borderColor: "rgba(240,68,82,0.25)",
-  shadowColor: "#F04452",
-  shadowOffset: { width: 0, height: 5 },
-  shadowOpacity: 0.16,
-  shadowRadius: 12,
-  elevation: 5,
-},
+  glancePanel: {
+    backgroundColor: "#111114",
+    borderRadius: 22,
+    padding: 15,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: "rgba(240,68,82,0.25)",
+    shadowColor: "#F04452",
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 5,
+  },
 
-statsGrid: {
-  flexDirection: "row",
-  flexWrap: "wrap",
-  justifyContent: "space-between",
-},
+  statsGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
 
-statCard: {
-  width: "48%",
-  height: 105,
-  backgroundColor: "#0a0708",
-  borderRadius: 17,
-  paddingHorizontal: 15,
-  paddingVertical: 14,
-  marginBottom: 10,
-  borderWidth: 1,
-  borderColor: "rgba(240,68,82,0.16)",
-  justifyContent: "space-between",
-},
+  statCard: {
+    width: "48%",
+    height: 105,
+    backgroundColor: "#0A0708",
+    borderRadius: 17,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: "rgba(240,68,82,0.16)",
+    justifyContent: "space-between",
+  },
 
-statTop: {
-  flexDirection: "row",
-  alignItems: "center",
-  justifyContent: "space-between",
-},
+  statTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
 
-statValue: {
-  color: "#FFFFFF",
-  fontSize: 29,
-  fontWeight: "900",
-  letterSpacing: -1,
-},
+  statValue: {
+    color: C.white,
+    fontSize: 29,
+    fontWeight: "900",
+    letterSpacing: -1,
+  },
 
-statTitle: {
-  color: "#C2AEB0",
-  fontSize: 10,
-  fontWeight: "800",
-  letterSpacing: 0.6,
-},
+  statTitle: {
+    color: "#C2AEB0",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+  },
 
-glanceFooter: {
-  flexDirection: "row",
-  justifyContent: "space-between",
-  alignItems: "center",
-  borderTopWidth: 1,
-  borderTopColor: "rgba(255,255,255,0.09)",
-  paddingTop: 12,
-  marginTop: 3,
-},
+  glanceFooter: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    borderTopWidth: 1,
+    borderTopColor: "rgba(255,255,255,0.09)",
+    paddingTop: 12,
+    marginTop: 3,
+  },
 
-glanceFooterText: {
-  color: "#A99B9D",
-  fontSize: 10,
-  fontWeight: "700",
-},
+  glanceFooterText: {
+    color: "#A99B9D",
+    fontSize: 10,
+    fontWeight: "700",
+  },
 
-glanceFooterLabel: {
-  color: "#F04452",
-  fontSize: 9,
-  fontWeight: "900",
-  letterSpacing: 1.5,
-},
+  glanceFooterLabel: {
+    color: C.red,
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 1.5,
+  },
 
   // ACTIVITY CONTAINER
+
   componentCard: {
     backgroundColor: C.surface,
     borderWidth: 1,
@@ -826,6 +937,7 @@ glanceFooterLabel: {
   },
 
   // DROPDOWN CARDS
+
   dropdownCard: {
     backgroundColor: C.surface,
     borderRadius: 15,
@@ -891,6 +1003,7 @@ glanceFooterLabel: {
   },
 
   // FOOTER
+
   footer: {
     alignItems: "center",
     marginTop: 12,

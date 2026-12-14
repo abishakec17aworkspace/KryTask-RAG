@@ -6,6 +6,12 @@ import {
   getDatabase,
 } from "@/database/localDatabase";
 
+import {
+  showLocalPhoneNotification,
+  scheduleTaskReminder,
+  cancelTaskReminder,
+} from "@/services/notificationService";
+
 // ============================================
 // TYPES
 // ============================================
@@ -67,6 +73,62 @@ export interface LocalTaskUpdate {
   priority?: TaskPriority;
   category?: string | null;
   status?: TaskStatus;
+}
+
+// ============================================
+// NOTIFICATION HELPERS
+// ============================================
+
+// Notification failures should never prevent task
+// creation, updating, or deletion.
+
+async function safelyNotify(
+  userId: string,
+  data: {
+    taskId?: string | null;
+    title: string;
+    message: string;
+    type: "reminder" | "created" | "completed" | "deadline" | "priority";
+  }
+): Promise<void> {
+  try {
+    await showLocalPhoneNotification(userId, data);
+  } catch (error) {
+    console.warn("LOCAL NOTIFICATION ERROR:", error);
+  }
+}
+
+async function safelyScheduleReminder(
+  userId: string,
+  task: LocalTask
+): Promise<void> {
+  try {
+    if (
+      task.status !== "pending" ||
+      !task.start_time
+    ) {
+      return;
+    }
+
+    await scheduleTaskReminder(userId, {
+      id: task.id,
+      title: task.title,
+      task_date: task.task_date,
+      start_time: task.start_time,
+    });
+  } catch (error) {
+    console.warn("TASK REMINDER ERROR:", error);
+  }
+}
+
+async function safelyCancelReminder(
+  taskId: string
+): Promise<void> {
+  try {
+    await cancelTaskReminder(taskId);
+  } catch (error) {
+    console.warn("CANCEL REMINDER ERROR:", error);
+  }
 }
 
 // ============================================
@@ -244,6 +306,31 @@ export async function createLocalTask(
     );
   });
 
+  // Notify after the task transaction succeeds.
+  await safelyNotify(userId, {
+    taskId: newTask.id,
+    title: "Task Created",
+    message: `Your task "${newTask.title}" has been created.`,
+    type: "created",
+  });
+
+  // Notify separately for high-priority tasks.
+  if (
+    newTask.priority === "high" ||
+    newTask.priority === "urgent"
+  ) {
+    await safelyNotify(userId, {
+      taskId: newTask.id,
+      title: newTask.priority === "urgent"
+        ? "Urgent Task"
+        : "High Priority Task",
+      message: `"${newTask.title}" needs your attention.`,
+      type: "priority",
+    });
+  }
+
+  await safelyScheduleReminder(userId, newTask);
+
   return newTask;
 }
 
@@ -409,6 +496,66 @@ export async function updateLocalTask(
     );
   });
 
+  // ==========================================
+  // COMPLETION NOTIFICATION
+  // ==========================================
+
+  if (
+    existingTask.status !== "completed" &&
+    updatedTask.status === "completed"
+  ) {
+    await safelyCancelReminder(taskId);
+
+    await safelyNotify(userId, {
+      taskId,
+      title: "Task Completed",
+      message: `Great work! "${updatedTask.title}" is completed.`,
+      type: "completed",
+    });
+  }
+
+  // ==========================================
+  // PRIORITY NOTIFICATION
+  // ==========================================
+
+  const priorityChanged =
+    existingTask.priority !== updatedTask.priority;
+
+  if (
+    priorityChanged &&
+    (
+      updatedTask.priority === "high" ||
+      updatedTask.priority === "urgent"
+    )
+  ) {
+    await safelyNotify(userId, {
+      taskId,
+      title: updatedTask.priority === "urgent"
+        ? "Urgent Task"
+        : "High Priority Task",
+      message: `"${updatedTask.title}" has been marked as ${updatedTask.priority} priority.`,
+      type: "priority",
+    });
+  }
+
+  // ==========================================
+  // REMINDER RESCHEDULING
+  // ==========================================
+
+  const reminderChanged =
+    existingTask.task_date !== updatedTask.task_date ||
+    existingTask.start_time !== updatedTask.start_time ||
+    existingTask.title !== updatedTask.title ||
+    existingTask.status !== updatedTask.status;
+
+  if (reminderChanged) {
+    await safelyCancelReminder(taskId);
+
+    if (updatedTask.status === "pending") {
+      await safelyScheduleReminder(userId, updatedTask);
+    }
+  }
+
   return updatedTask;
 }
 
@@ -470,6 +617,9 @@ export async function deleteLocalTask(
       null
     );
   });
+
+  // Cancel the OS reminder after deletion.
+  await safelyCancelReminder(taskId);
 }
 
 // ============================================

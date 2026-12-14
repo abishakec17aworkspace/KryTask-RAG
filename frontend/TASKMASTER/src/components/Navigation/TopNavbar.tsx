@@ -1,11 +1,11 @@
 
 import React from "react";
+
 import {
   View,
   Text,
   Pressable,
   StyleSheet,
-  Alert,
 } from "react-native";
 
 import { useRouter, usePathname } from "expo-router";
@@ -30,7 +30,6 @@ export default function TopNavbar() {
     : "dashboard";
 
   const navigationItems = [
-    
     {
       id: "ai",
       title: "AI Assistant",
@@ -51,22 +50,15 @@ export default function TopNavbar() {
     },
   ];
 
-  const handleNotifications = () => {
-    Alert.alert("Notifications", "Your notifications will appear here.");
-  };
-
-  const handleProfile = () => {
-    Alert.alert("Profile", "Your profile will appear here.");
-  };
-
   return (
     <View style={styles.container}>
       {/* Brand and Action Icons */}
       <View style={styles.topRow}>
         <View style={styles.brandContainer}>
           <Text style={styles.brand}>
-            Kry-Task<Text style={styles.brandDot}>.</Text>
+            Kry-Task<Text style={styles.brandDot}> .RAG Assited</Text>
           </Text>
+
           <Text style={styles.tagline}>
             PRODUCTIVITY WORKSPACE
           </Text>
@@ -82,21 +74,21 @@ export default function TopNavbar() {
 
           <Pressable
             style={styles.iconButton}
-            onPress={handleNotifications}
+            onPress={() => router.push("/notifications")}
           >
             <Bell size={21} color="#FFFFFF" />
           </Pressable>
 
           <Pressable
             style={styles.iconButton}
-            onPress={handleProfile}
+            onPress={() => router.push("/profile")}
           >
             <CircleUserRound size={23} color="#FFFFFF" />
           </Pressable>
         </View>
       </View>
 
-      {/* Navigation Tabs */}
+      {/* Normal Tap Navigation */}
       <View style={styles.navigationContainer}>
         {navigationItems.map((item) => {
           const isActive = activeTab === item.id;
@@ -163,6 +155,7 @@ const styles = StyleSheet.create({
 
   brandDot: {
     color: "#F04452",
+    fontSize:10,
   },
 
   tagline: {
