@@ -14,6 +14,7 @@ import {
 } from "react-native-safe-area-context";
 
 import TopNavbar from "../../components/Navigation/TopNavbar";
+import FloatingAISuggestions from "@/components/FloatingAISuggestions";
 
 export default function TabLayout() {
   return (
@@ -39,6 +40,7 @@ export default function TabLayout() {
         <Tabs.Screen name="tasks" />
         <Tabs.Screen name="index" />
       </Tabs>
+      <FloatingAISuggestions/>
     </SafeAreaView>
   );
 }

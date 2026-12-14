@@ -258,13 +258,13 @@ export default function WeeklyActivityChart() {
 
           // IMPORTANT:
           // Keep the bottom Y-axis baseline at zero.
-          yAxisOffset={0.5}
+          yAxisOffset={1}
 
           // Give the chart a little more top room.
           yAxisExtraHeight={10}
 
           spacing={spacing}
-          initialSpacing={15}
+          initialSpacing={10}
           endSpacing={15}
 
           color1={WHITE}

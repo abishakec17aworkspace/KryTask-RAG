@@ -1,5 +1,10 @@
 
-import React, { useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   View,
@@ -9,6 +14,8 @@ import {
   ScrollView,
   PanResponder,
   useWindowDimensions,
+  Animated,
+  Easing,
 } from "react-native";
 
 import { useRouter } from "expo-router";
@@ -39,6 +46,14 @@ const COLORS = {
   muted: "#A1A1AA",
   darkMuted: "#686870",
 };
+
+// --------------------------------------------------
+// QUICK BALL SETTINGS
+// --------------------------------------------------
+
+const BUTTON_SIZE = 46;
+const EDGE = 8;
+const VISIBLE_PART = 18;
 
 // --------------------------------------------------
 // TASK TYPE
@@ -136,6 +151,7 @@ const getCurrentTimeInMinutes = () => {
 
 const formatTime = (time: string) => {
   const [hours, minutes] = time.split(":").map(Number);
+
   const suffix = hours >= 12 ? "PM" : "AM";
   const formattedHours = hours % 12 || 12;
 
@@ -313,46 +329,186 @@ const SuggestionIcon = ({
 export default function FloatingAISuggestions() {
   const router = useRouter();
 
-  const { width: screenWidth, height: screenHeight } =
-    useWindowDimensions();
+  const {
+    width: screenWidth,
+    height: screenHeight,
+  } = useWindowDimensions();
 
-  const BUTTON_SIZE = 57;
-  const BOX_WIDTH = Math.min(300, screenWidth - 20);
-  const EDGE = 8;
+  const BOX_WIDTH = Math.min(350, screenWidth - 20);
 
   const [visible, setVisible] = useState(false);
+  const [popupMounted, setPopupMounted] = useState(false);
+  const [docked, setDocked] = useState(true);
 
-  // INITIAL ICON POSITION
+  // INITIAL POSITION: RIGHT SIDE
 
   const [position, setPosition] = useState({
-    x: Math.max(EDGE, screenWidth - BUTTON_SIZE - 18),
-    y: Math.max(EDGE, screenHeight - BUTTON_SIZE - 100),
+    x: screenWidth - VISIBLE_PART,
+    y: Math.max(
+      EDGE,
+      screenHeight - BUTTON_SIZE - 150
+    ),
   });
 
   const positionRef = useRef(position);
 
   positionRef.current = position;
 
-  const dragStart = useRef({ x: 0, y: 0 });
+  const dragStart = useRef({
+    x: 0,
+    y: 0,
+  });
+
+  const wasDragged = useRef(false);
+  const closingRef = useRef(false);
+
+  // POPUP ANIMATION
+
+  const popupOpacity = useRef(
+    new Animated.Value(0)
+  ).current;
+
+  const popupScale = useRef(
+    new Animated.Value(0.94)
+  ).current;
+
+  // SUGGESTIONS
 
   const suggestions = useMemo(
     () => generateSuggestions(demoTasks),
     []
   );
 
-  // LIMIT ICON POSITION TO SCREEN
+  // --------------------------------------------------
+  // POPUP OPEN ANIMATION
+  // --------------------------------------------------
+
+  useEffect(() => {
+    if (!popupMounted) return;
+
+    closingRef.current = false;
+
+    popupOpacity.setValue(0);
+    popupScale.setValue(0.94);
+
+    Animated.parallel([
+      Animated.timing(popupOpacity, {
+        toValue: 1,
+        duration: 220,
+        easing: Easing.out(Easing.ease),
+        useNativeDriver: true,
+      }),
+
+      Animated.spring(popupScale, {
+        toValue: 1,
+        speed: 18,
+        bounciness: 4,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [popupMounted, popupOpacity, popupScale]);
+
+  // --------------------------------------------------
+  // CLAMP POSITION
+  // --------------------------------------------------
 
   const clampPosition = (x: number, y: number) => {
-    const maxX = screenWidth - BUTTON_SIZE - EDGE;
-    const maxY = screenHeight - BUTTON_SIZE - EDGE;
-
     return {
-      x: Math.max(EDGE, Math.min(x, maxX)),
-      y: Math.max(EDGE, Math.min(y, maxY)),
+      x: Math.max(
+        -BUTTON_SIZE + VISIBLE_PART,
+        Math.min(x, screenWidth - VISIBLE_PART)
+      ),
+
+      y: Math.max(
+        EDGE,
+        Math.min(
+          y,
+          screenHeight - BUTTON_SIZE - EDGE
+        )
+      ),
     };
   };
 
+  // --------------------------------------------------
+  // DOCK TO NEAREST SCREEN EDGE
+  // --------------------------------------------------
+
+  const dockToNearestSide = (x: number, y: number) => {
+    const dockLeft =
+      x + BUTTON_SIZE / 2 < screenWidth / 2;
+
+    const nextPosition = {
+      x: dockLeft
+        ? -BUTTON_SIZE + VISIBLE_PART
+        : screenWidth - VISIBLE_PART,
+
+      y: Math.max(
+        EDGE,
+        Math.min(
+          y,
+          screenHeight - BUTTON_SIZE - EDGE
+        )
+      ),
+    };
+
+    positionRef.current = nextPosition;
+
+    setPosition(nextPosition);
+    setDocked(true);
+  };
+
+  // --------------------------------------------------
+  // OPEN SUGGESTIONS
+  // --------------------------------------------------
+
+  const openSuggestions = () => {
+    if (visible || closingRef.current) return;
+
+    setVisible(true);
+    setPopupMounted(true);
+  };
+
+  // --------------------------------------------------
+  // CLOSE SUGGESTIONS
+  // --------------------------------------------------
+
+  const closeSuggestions = () => {
+    if (!popupMounted || closingRef.current) return;
+
+    closingRef.current = true;
+
+    Animated.parallel([
+      Animated.timing(popupOpacity, {
+        toValue: 0,
+        duration: 170,
+        easing: Easing.in(Easing.ease),
+        useNativeDriver: true,
+      }),
+
+      Animated.timing(popupScale, {
+        toValue: 0.94,
+        duration: 170,
+        easing: Easing.in(Easing.ease),
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (!finished) return;
+
+      setVisible(false);
+      setPopupMounted(false);
+
+      dockToNearestSide(
+        positionRef.current.x,
+        positionRef.current.y
+      );
+
+      closingRef.current = false;
+    });
+  };
+
+  // --------------------------------------------------
   // PAN RESPONDER
+  // --------------------------------------------------
 
   const panResponder = useMemo(
     () =>
@@ -362,14 +518,16 @@ export default function FloatingAISuggestions() {
         onStartShouldSetPanResponderCapture: () => false,
 
         onMoveShouldSetPanResponder: (_, gesture) =>
-          Math.abs(gesture.dx) > 4 ||
-          Math.abs(gesture.dy) > 4,
+          Math.abs(gesture.dx) > 5 ||
+          Math.abs(gesture.dy) > 5,
 
         onMoveShouldSetPanResponderCapture: (_, gesture) =>
-          Math.abs(gesture.dx) > 4 ||
-          Math.abs(gesture.dy) > 4,
+          Math.abs(gesture.dx) > 5 ||
+          Math.abs(gesture.dy) > 5,
 
         onPanResponderGrant: () => {
+          wasDragged.current = false;
+
           dragStart.current = {
             x: positionRef.current.x,
             y: positionRef.current.y,
@@ -377,25 +535,98 @@ export default function FloatingAISuggestions() {
         },
 
         onPanResponderMove: (_, gesture) => {
+          if (
+            Math.abs(gesture.dx) > 5 ||
+            Math.abs(gesture.dy) > 5
+          ) {
+            wasDragged.current = true;
+          }
+
           const nextPosition = clampPosition(
             dragStart.current.x + gesture.dx,
             dragStart.current.y + gesture.dy
           );
 
           positionRef.current = nextPosition;
+
           setPosition(nextPosition);
+          setDocked(false);
         },
 
-        onPanResponderRelease: () => {},
+        onPanResponderRelease: () => {
+          if (wasDragged.current) {
+            dockToNearestSide(
+              positionRef.current.x,
+              positionRef.current.y
+            );
+          }
+        },
 
-        onPanResponderTerminate: () => {},
+        onPanResponderTerminate: () => {
+          if (wasDragged.current) {
+            dockToNearestSide(
+              positionRef.current.x,
+              positionRef.current.y
+            );
+          }
+        },
 
         onPanResponderTerminationRequest: () => false,
       }),
     [screenWidth, screenHeight]
   );
 
+  // --------------------------------------------------
+  // FLOATING BUTTON PRESS
+  // --------------------------------------------------
+
+  const handleFloatingPress = () => {
+    if (wasDragged.current) {
+      wasDragged.current = false;
+      return;
+    }
+
+    // IF POPUP IS OPEN: CLOSE IT
+
+    if (visible) {
+      closeSuggestions();
+      return;
+    }
+
+    // IF QUICK BALL IS DOCKED: REVEAL IT
+
+    if (docked) {
+      const isLeft =
+        positionRef.current.x < 0;
+
+      const nextPosition = {
+        ...positionRef.current,
+        x: isLeft
+          ? 0
+          : screenWidth - BUTTON_SIZE,
+      };
+
+      positionRef.current = nextPosition;
+
+      setPosition(nextPosition);
+      setDocked(false);
+
+      return;
+    }
+
+    // OPEN SUGGESTIONS
+
+    openSuggestions();
+  };
+
+  // --------------------------------------------------
   // POPUP POSITION
+  // --------------------------------------------------
+
+  const popupHeight = Math.min(
+    470,
+    screenHeight - EDGE * 2
+  );
 
   const popupLeft = Math.max(
     EDGE,
@@ -405,48 +636,63 @@ export default function FloatingAISuggestions() {
     )
   );
 
-  const popupHeight = 470;
-
-  const showAbove = position.y > popupHeight + 30;
+  const showAbove =
+    position.y > popupHeight + 30;
 
   const popupTop = showAbove
-    ? Math.max(EDGE, position.y - popupHeight - 15)
-    : Math.min(
-        screenHeight - popupHeight - EDGE,
-        position.y + BUTTON_SIZE + 15
+    ? Math.max(
+        EDGE,
+        position.y - popupHeight - 15
+      )
+    : Math.max(
+        EDGE,
+        Math.min(
+          screenHeight - popupHeight - EDGE,
+          position.y + BUTTON_SIZE + 15
+        )
       );
 
+  // --------------------------------------------------
   // OPEN AI CHAT
+  // --------------------------------------------------
 
   const openAIChat = () => {
-    setVisible(false);
+    closeSuggestions();
+
     router.push("/(tabs)/ai-generation");
   };
 
+  // --------------------------------------------------
   // RENDER
+  // --------------------------------------------------
 
   return (
-    <View style={styles.root} pointerEvents="box-none">
+    <View
+      style={styles.root}
+      pointerEvents="box-none"
+    >
+      {/* BACKGROUND OVERLAY */}
 
-      {/* DARK BACKGROUND OVERLAY */}
-
-      {visible && (
+      {popupMounted && (
         <Pressable
           style={styles.backgroundOverlay}
-          onPress={() => setVisible(false)}
+          onPress={closeSuggestions}
         />
       )}
 
       {/* AI SUGGESTIONS BOX */}
 
-      {visible && (
-        <View
+      {popupMounted && (
+        <Animated.View
           style={[
             styles.suggestionBox,
             {
               width: BOX_WIDTH,
               left: popupLeft,
               top: popupTop,
+              maxHeight: popupHeight,
+              opacity: popupOpacity,
+              transform: [{ scale: popupScale }],
             },
           ]}
         >
@@ -455,7 +701,10 @@ export default function FloatingAISuggestions() {
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <View style={styles.headerIcon}>
-                <Sparkles size={18} color={COLORS.red} />
+                <Sparkles
+                  size={18}
+                  color={COLORS.red}
+                />
               </View>
 
               <View>
@@ -470,18 +719,24 @@ export default function FloatingAISuggestions() {
             </View>
 
             <Pressable
-              onPress={() => setVisible(false)}
+              onPress={closeSuggestions}
               style={styles.closeButton}
               hitSlop={10}
             >
-              <X size={17} color={COLORS.muted} />
+              <X
+                size={17}
+                color={COLORS.muted}
+              />
             </Pressable>
           </View>
 
           {/* DATE */}
 
           <View style={styles.dateRow}>
-            <CalendarCheck size={13} color={COLORS.red} />
+            <CalendarCheck
+              size={13}
+              color={COLORS.red}
+            />
 
             <Text style={styles.dateText}>
               {new Date().toLocaleDateString("en-IN", {
@@ -546,7 +801,10 @@ export default function FloatingAISuggestions() {
 
                 {item.time && (
                   <View style={styles.timeTag}>
-                    <Clock3 size={11} color={COLORS.red} />
+                    <Clock3
+                      size={11}
+                      color={COLORS.red}
+                    />
 
                     <Text style={styles.timeText}>
                       {item.time}
@@ -563,19 +821,28 @@ export default function FloatingAISuggestions() {
             onPress={openAIChat}
             style={styles.chatButton}
           >
-            <MessageCircle size={16} color={COLORS.white} />
+            <MessageCircle
+              size={16}
+              color={COLORS.white}
+            />
 
             <Text style={styles.chatButtonText}>
               Ask Kry AI
             </Text>
 
-            <ArrowUpRight size={15} color={COLORS.white} />
+            <ArrowUpRight
+              size={15}
+              color={COLORS.white}
+            />
           </Pressable>
 
           {/* FOOTER */}
 
           <View style={styles.footer}>
-            <Sparkles size={10} color={COLORS.red} />
+            <Sparkles
+              size={10}
+              color={COLORS.red}
+            />
 
             <Text style={styles.footerText}>
               Powered by Kry AI
@@ -604,10 +871,10 @@ export default function FloatingAISuggestions() {
               },
             ]}
           />
-        </View>
+        </Animated.View>
       )}
 
-      {/* DRAGGABLE ICON */}
+      {/* DRAGGABLE QUICK BALL */}
 
       <View
         {...panResponder.panHandlers}
@@ -620,13 +887,22 @@ export default function FloatingAISuggestions() {
         ]}
       >
         <Pressable
-          onPress={() => setVisible((previous) => !previous)}
-          style={styles.floatingButton}
+          onPress={handleFloatingPress}
+          style={[
+            styles.floatingButton,
+            visible && styles.floatingButtonActive,
+          ]}
         >
           {visible ? (
-            <X size={23} color={COLORS.white} />
+            <X
+              size={19}
+              color={COLORS.white}
+            />
           ) : (
-            <Sparkles size={23} color={COLORS.white} />
+            <Sparkles
+              size={19}
+              color={COLORS.white}
+            />
           )}
 
           <View style={styles.floatingBadge}>
@@ -659,22 +935,22 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
 
-  // DRAG WRAPPER
+  // QUICK BALL WRAPPER
 
   dragWrapper: {
     position: "absolute",
-    width: 57,
-    height: 57,
+    width: BUTTON_SIZE,
+    height: BUTTON_SIZE,
     zIndex: 1002,
     elevation: 20,
   },
 
-  // FLOATING BUTTON
+  // QUICK BALL
 
   floatingButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 19,
+    width: BUTTON_SIZE,
+    height: BUTTON_SIZE,
+    borderRadius: BUTTON_SIZE / 2,
     backgroundColor: COLORS.red,
     justifyContent: "center",
     alignItems: "center",
@@ -685,18 +961,22 @@ const styles = StyleSheet.create({
       height: 4,
     },
     shadowOpacity: 0.4,
-    shadowRadius: 10,
+    shadowRadius: 9,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
+    borderColor: "rgba(255,255,255,0.20)",
+  },
+
+  floatingButtonActive: {
+    backgroundColor: COLORS.redDark,
   },
 
   floatingBadge: {
     position: "absolute",
-    top: -5,
-    right: -5,
-    width: 21,
-    height: 21,
-    borderRadius: 11,
+    top: -3,
+    right: -3,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
     backgroundColor: COLORS.white,
     borderWidth: 2,
     borderColor: COLORS.background,
@@ -706,7 +986,7 @@ const styles = StyleSheet.create({
 
   floatingBadgeText: {
     color: COLORS.red,
-    fontSize: 8,
+    fontSize: 7,
     fontWeight: "900",
   },
 
@@ -714,7 +994,6 @@ const styles = StyleSheet.create({
 
   suggestionBox: {
     position: "absolute",
-    maxHeight: 600,
     backgroundColor: "#171719",
     borderWidth: 1,
     borderColor: "rgba(240,68,82,0.35)",
