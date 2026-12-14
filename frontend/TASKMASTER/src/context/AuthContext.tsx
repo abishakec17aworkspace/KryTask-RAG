@@ -21,6 +21,7 @@ interface AuthContextType {
   status: AuthStatus;
   userId: string | null;
   checkAuth: () => Promise<boolean>;
+  logout: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(
@@ -117,13 +118,28 @@ export function AuthProvider({
       setStatus("authenticated");
 
       return true;
-
     } catch (error) {
       console.log("Authentication error:", error);
-
       setStatus("error");
-
       return false;
+    }
+  }, []);
+
+  // LOGOUT
+  const logout = useCallback(async (): Promise<void> => {
+    try {
+      await Promise.all([
+        SecureStore.deleteItemAsync("access_token"),
+        SecureStore.deleteItemAsync("refresh_token"),
+      ]);
+
+      setUserId(null);
+      setStatus("unauthenticated");
+
+      console.log("USER LOGGED OUT SUCCESSFULLY");
+    } catch (error) {
+      console.log("LOGOUT ERROR:", error);
+      throw error;
     }
   }, []);
 
@@ -133,6 +149,7 @@ export function AuthProvider({
         status,
         userId,
         checkAuth,
+        logout,
       }}
     >
       {children}

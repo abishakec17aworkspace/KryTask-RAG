@@ -1,5 +1,6 @@
 
 import * as Notifications from "expo-notifications";
+import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
 import { getDatabase } from "@/database/localDatabase";
@@ -49,6 +50,8 @@ interface ReminderTask {
 // =====================================================
 
 const ANDROID_CHANNEL_ID = "kry-task-reminders";
+
+const NOTIFICATION_SETTING_PREFIX = "kry_notifications_enabled_";
 
 let initializationPromise: Promise<void> | null = null;
 let channelInitialized = false;
@@ -145,6 +148,57 @@ export async function initializeNotifications(): Promise<void> {
 }
 
 // =====================================================
+// NOTIFICATION PREFERENCE
+// =====================================================
+
+function getPreferenceKey(userId: string): string {
+  return `${NOTIFICATION_SETTING_PREFIX}${userId}`;
+}
+
+export async function getNotificationsEnabled(
+  userId: string
+): Promise<boolean> {
+  if (!userId) {
+    return false;
+  }
+
+  try {
+    const value = await SecureStore.getItemAsync(
+      getPreferenceKey(userId)
+    );
+
+    // Notifications are enabled by default for existing users.
+    return value !== "false";
+  } catch (error) {
+    console.error("GET NOTIFICATION PREFERENCE ERROR:", error);
+    return false;
+  }
+}
+
+// =====================================================
+// PERMISSION
+// =====================================================
+
+export async function requestNotificationPermission(): Promise<boolean> {
+  try {
+    const currentPermission =
+      await Notifications.getPermissionsAsync();
+
+    if (currentPermission.granted) {
+      return true;
+    }
+
+    const requestedPermission =
+      await Notifications.requestPermissionsAsync();
+
+    return requestedPermission.granted;
+  } catch (error) {
+    console.error("NOTIFICATION PERMISSION ERROR:", error);
+    return false;
+  }
+}
+
+// =====================================================
 // ANDROID CHANNEL INITIALIZATION
 // =====================================================
 
@@ -176,29 +230,6 @@ export async function initializeNotificationChannel(): Promise<boolean> {
     return true;
   } catch (error) {
     console.warn("ANDROID CHANNEL INITIALIZATION FAILED:", error);
-    return false;
-  }
-}
-
-// =====================================================
-// PERMISSION
-// =====================================================
-
-export async function requestNotificationPermission(): Promise<boolean> {
-  try {
-    const currentPermission =
-      await Notifications.getPermissionsAsync();
-
-    if (currentPermission.granted) {
-      return true;
-    }
-
-    const requestedPermission =
-      await Notifications.requestPermissionsAsync();
-
-    return requestedPermission.granted;
-  } catch (error) {
-    console.error("NOTIFICATION PERMISSION ERROR:", error);
     return false;
   }
 }
@@ -267,37 +298,43 @@ export async function showLocalPhoneNotification(
 ): Promise<string | null> {
   await initializeNotifications();
 
+  const enabled = await getNotificationsEnabled(userId);
+
   let nativeId: string | null = null;
 
-  const hasPermission = await requestNotificationPermission();
+  if (enabled) {
+    const hasPermission = await requestNotificationPermission();
 
-  if (hasPermission) {
-    const channelReady = await initializeNotificationChannel();
+    if (hasPermission) {
+      const channelReady = await initializeNotificationChannel();
 
-    try {
-      nativeId = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: data.title,
-          body: data.message,
-          sound: "default",
-          data: {
-            task_id: data.task_id ?? null,
-            type: data.type,
+      try {
+        nativeId = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: data.title,
+            body: data.message,
+            sound: "default",
+            data: {
+              task_id: data.task_id ?? null,
+              type: data.type,
+            },
           },
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-          seconds: 1,
-          ...(Platform.OS === "android" && channelReady
-            ? { channelId: ANDROID_CHANNEL_ID }
-            : {}),
-        },
-      });
-    } catch (error) {
-      console.error("PHONE NOTIFICATION ERROR:", error);
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+            seconds: 1,
+            ...(Platform.OS === "android" && channelReady
+              ? { channelId: ANDROID_CHANNEL_ID }
+              : {}),
+          },
+        });
+      } catch (error) {
+        console.error("PHONE NOTIFICATION ERROR:", error);
+      }
     }
   }
 
+  // Keep the in-app notification history even when phone notifications
+  // are disabled.
   await saveLocalNotification(
     userId,
     data,
@@ -323,8 +360,11 @@ export async function scheduleTaskReminder(
     return null;
   }
 
-  // Remove any previous reminder for this task.
-  await cancelTaskReminder(task.id);
+  const enabled = await getNotificationsEnabled(userId);
+
+  if (!enabled) {
+    return null;
+  }
 
   const scheduledDate = new Date(
     `${task.task_date}T${task.start_time}:00`
@@ -342,35 +382,39 @@ export async function scheduleTaskReminder(
 
   const hasPermission = await requestNotificationPermission();
 
+  if (!hasPermission) {
+    return null;
+  }
+
+  await cancelTaskReminder(task.id);
+
   const scheduledAt = scheduledDate.toISOString();
+
+  const channelReady = await initializeNotificationChannel();
 
   let nativeId: string | null = null;
 
-  if (hasPermission) {
-    const channelReady = await initializeNotificationChannel();
-
-    try {
-      nativeId = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: "Upcoming Task",
-          body: `Your task "${task.title}" is about to start.`,
-          sound: "default",
-          data: {
-            task_id: task.id,
-            type: "reminder",
-          },
+  try {
+    nativeId = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: "Upcoming Task",
+        body: `Your task "${task.title}" is about to start.`,
+        sound: "default",
+        data: {
+          task_id: task.id,
+          type: "reminder",
         },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: scheduledDate,
-          ...(Platform.OS === "android" && channelReady
-            ? { channelId: ANDROID_CHANNEL_ID }
-            : {}),
-        },
-      });
-    } catch (error) {
-      console.error("SCHEDULE TASK REMINDER ERROR:", error);
-    }
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: scheduledDate,
+        ...(Platform.OS === "android" && channelReady
+          ? { channelId: ANDROID_CHANNEL_ID }
+          : {}),
+      },
+    });
+  } catch (error) {
+    console.error("SCHEDULE TASK REMINDER ERROR:", error);
   }
 
   await saveLocalNotification(
@@ -426,12 +470,105 @@ export async function cancelTaskReminder(
   await db.runAsync(
     `
       UPDATE notifications
-      SET is_dismissed = 1
+      SET is_dismissed = 1,
+          native_notification_id = NULL
       WHERE task_id = ?
       AND type = 'reminder'
     `,
     [taskId]
   );
+}
+
+// =====================================================
+// ENABLE / DISABLE ALL PHONE NOTIFICATIONS
+// =====================================================
+
+export async function setNotificationsEnabled(
+  userId: string,
+  enabled: boolean
+): Promise<boolean> {
+  if (!userId) {
+    throw new Error("Authenticated user ID is required.");
+  }
+
+  await initializeNotifications();
+
+  const db = await getDatabase();
+
+  if (!enabled) {
+    await SecureStore.setItemAsync(
+      getPreferenceKey(userId),
+      "false"
+    );
+
+    try {
+      // Cancel scheduled phone notifications.
+      await Notifications.cancelAllScheduledNotificationsAsync();
+    } catch (error) {
+      console.warn("CANCEL ALL SCHEDULED NOTIFICATIONS ERROR:", error);
+    }
+
+    // Dismiss pending reminder entries for this user.
+    await db.runAsync(
+      `
+        UPDATE notifications
+        SET is_dismissed = 1,
+            native_notification_id = NULL
+        WHERE user_id = ?
+        AND type = 'reminder'
+        AND is_delivered = 0
+      `,
+      userId
+    );
+
+    console.log("PHONE NOTIFICATIONS DISABLED");
+
+    return true;
+  }
+
+  // Ask for OS permission before enabling.
+  const hasPermission = await requestNotificationPermission();
+
+  if (!hasPermission) {
+    return false;
+  }
+
+  await SecureStore.setItemAsync(
+    getPreferenceKey(userId),
+    "true"
+  );
+
+  await initializeNotificationChannel();
+
+  // Restore reminders for upcoming pending tasks.
+  const tasks = await db.getAllAsync<ReminderTask>(
+    `
+      SELECT id, title, task_date, start_time
+      FROM tasks
+      WHERE user_id = ?
+      AND status = 'pending'
+      AND is_deleted = 0
+      AND start_time IS NOT NULL
+      ORDER BY task_date ASC, start_time ASC
+    `,
+    userId
+  );
+
+  for (const task of tasks) {
+    try {
+      await scheduleTaskReminder(userId, task);
+    } catch (error) {
+      console.warn(
+        "RESTORE TASK REMINDER ERROR:",
+        task.id,
+        error
+      );
+    }
+  }
+
+  console.log("PHONE NOTIFICATIONS ENABLED");
+
+  return true;
 }
 
 // =====================================================
@@ -450,21 +587,16 @@ export async function getLocalNotifications(
 
   const db = await getDatabase();
 
-  const notifications =
-    await db.getAllAsync<LocalNotification>(
-      `
-        SELECT *
-        FROM notifications
-        WHERE user_id = ?
-        AND is_dismissed = 0
-        ORDER BY
-          is_delivered DESC,
-          created_at DESC
-      `,
-      [userId]
-    );
-
-  return notifications;
+  return db.getAllAsync<LocalNotification>(
+    `
+      SELECT *
+      FROM notifications
+      WHERE user_id = ?
+      AND is_dismissed = 0
+      ORDER BY is_delivered DESC, created_at DESC
+    `,
+    [userId]
+  );
 }
 
 // =====================================================

@@ -89,9 +89,9 @@ export default function AIGenerationScreen() {
           </View>
         </View>
 
-        <View style={styles.aiBadge}>
-          <Sparkles size={12} color="#F04452" />
-          <Text style={styles.aiBadgeText}>AI POWERED</Text>
+        <View >
+          {/* <Sparkles size={12} color="#F04452" /> */}
+          {/* <Text style={styles.aiBadgeText}>AI POWERED</Text> */}
         </View>
       </View>
 

@@ -2,6 +2,7 @@
 import * as SQLite from "expo-sqlite";
 
 let database: SQLite.SQLiteDatabase | null = null;
+
 let initializationPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 // ============================================
@@ -14,6 +15,7 @@ async function openDatabase(): Promise<SQLite.SQLiteDatabase> {
   }
 
   database = await SQLite.openDatabaseAsync("kry_task.db");
+
   return database;
 }
 
@@ -89,32 +91,28 @@ export async function initializeDatabase(): Promise<SQLite.SQLiteDatabase> {
     // NOTIFICATIONS TABLE
     // ========================================
 
-    // ========================================
-// NOTIFICATIONS TABLE
-// ========================================
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY NOT NULL,
+        task_id TEXT,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'reminder',
+        created_at TEXT NOT NULL,
+        scheduled_at TEXT,
+        is_dismissed INTEGER NOT NULL DEFAULT 0,
+        native_notification_id TEXT
+      );
 
-await db.execAsync(`
-  CREATE TABLE IF NOT EXISTS notifications (
-    id TEXT PRIMARY KEY NOT NULL,
-    task_id TEXT,
-    title TEXT NOT NULL,
-    message TEXT NOT NULL,
-    type TEXT NOT NULL DEFAULT 'reminder',
-    created_at TEXT NOT NULL,
-    scheduled_at TEXT,
-    is_dismissed INTEGER NOT NULL DEFAULT 0,
-    native_notification_id TEXT
-  );
+      CREATE INDEX IF NOT EXISTS idx_notifications_created
+      ON notifications(created_at DESC);
 
-  CREATE INDEX IF NOT EXISTS idx_notifications_created
-  ON notifications(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_task
+      ON notifications(task_id);
 
-  CREATE INDEX IF NOT EXISTS idx_notifications_task
-  ON notifications(task_id);
-
-  CREATE INDEX IF NOT EXISTS idx_notifications_dismissed
-  ON notifications(is_dismissed);
-`);
+      CREATE INDEX IF NOT EXISTS idx_notifications_dismissed
+      ON notifications(is_dismissed);
+    `);
 
     console.log("LOCAL DATABASE INITIALIZED SUCCESSFULLY");
 
@@ -139,4 +137,56 @@ await db.execAsync(`
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   return initializeDatabase();
+}
+
+// ============================================
+// RESET ALL LOCAL APP DATA
+// ============================================
+
+export async function resetLocalAppData(): Promise<void> {
+  const db = await getDatabase();
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("DELETE FROM sync_queue");
+    await db.runAsync("DELETE FROM notifications");
+    await db.runAsync("DELETE FROM tasks");
+  });
+
+  console.log("ALL LOCAL APP DATA RESET SUCCESSFULLY");
+}
+
+// ============================================
+// CLEAR DATA FOR ONE USER
+// ============================================
+
+export async function clearLocalUserData(
+  userId: string
+): Promise<void> {
+  if (!userId || !userId.trim()) {
+    throw new Error("A valid user ID is required.");
+  }
+
+  const db = await getDatabase();
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      "DELETE FROM sync_queue WHERE user_id = ?",
+      userId
+    );
+
+    await db.runAsync(
+      `DELETE FROM notifications
+       WHERE task_id IN (
+         SELECT id FROM tasks WHERE user_id = ?
+       )`,
+      userId
+    );
+
+    await db.runAsync(
+      "DELETE FROM tasks WHERE user_id = ?",
+      userId
+    );
+  });
+
+  console.log("LOCAL USER DATA CLEARED:", userId);
 }

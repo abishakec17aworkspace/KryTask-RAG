@@ -1,5 +1,9 @@
 
-import React, { useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 
 import {
   View,
@@ -11,10 +15,16 @@ import {
   Alert,
   StatusBar,
   Modal,
+  Image,
+  Switch,
+  ActivityIndicator,
 } from "react-native";
 
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+
+import * as ImagePicker from "expo-image-picker";
+import * as SecureStore from "expo-secure-store";
 
 import {
   ArrowLeft,
@@ -24,16 +34,31 @@ import {
   Check,
   X,
   ChevronRight,
-  Settings,
   Bell,
   ShieldCheck,
   HelpCircle,
   LogOut,
-  CheckCircle2,
-  Clock3,
-  Target,
-  CalendarDays,
+  Camera,
+  Trash2,
+  Smartphone,
+  RefreshCw,
+  Info,
+  ImagePlus,
 } from "lucide-react-native";
+
+import { useAuth } from "@/context/AuthContext";
+
+import {
+  getNotificationsEnabled,
+  setNotificationsEnabled,
+  clearLocalNotifications,
+} from "@/services/notificationService";
+
+import { clearLocalUserData } from "@/database/localDatabase";
+
+// =====================================================
+// COLORS
+// =====================================================
 
 const C = {
   background: "#09090B",
@@ -46,17 +71,112 @@ const C = {
   green: "#38C98A",
 };
 
+// =====================================================
+// STORAGE KEYS
+// =====================================================
+
+const PROFILE_NAME_PREFIX = "kry_profile_name_";
+const PROFILE_EMAIL_PREFIX = "kry_profile_email_";
+const PROFILE_IMAGE_PREFIX = "kry_profile_image_";
+
+// =====================================================
+// PROFILE SCREEN
+// =====================================================
+
 export default function ProfileScreen() {
   const router = useRouter();
 
-  const [name, setName] = useState("Kry-Task User");
-  const [email, setEmail] = useState("user@example.com");
+  const { userId, logout } = useAuth();
 
-  const [editModalVisible, setEditModalVisible] =
+  // ---------------------------------------------------
+  // PROFILE STATE
+  // ---------------------------------------------------
+
+  const [name, setName] = useState("Kry-Task User");
+  const [email, setEmail] = useState("");
+
+  const [profileImage, setProfileImage] = useState<string | null>(
+    null
+  );
+
+  const [editingName, setEditingName] = useState("");
+  const [editingEmail, setEditingEmail] = useState("");
+
+  const [editModalVisible, setEditModalVisible] = useState(false);
+
+  // ---------------------------------------------------
+  // APP STATE
+  // ---------------------------------------------------
+
+  const [notificationsEnabled, setNotificationsEnabledState] =
+    useState(true);
+
+  const [loading, setLoading] = useState(true);
+  const [notificationLoading, setNotificationLoading] =
     useState(false);
 
-  const [editingName, setEditingName] = useState(name);
-  const [editingEmail, setEditingEmail] = useState(email);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [logoutLoading, setLogoutLoading] = useState(false);
+
+  // ---------------------------------------------------
+  // MODALS
+  // ---------------------------------------------------
+
+  const [helpVisible, setHelpVisible] = useState(false);
+
+  // ===================================================
+  // LOAD PROFILE
+  // ===================================================
+
+  const loadProfile = useCallback(async () => {
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const [
+        savedName,
+        savedEmail,
+        savedImage,
+        notificationPreference,
+      ] = await Promise.all([
+        SecureStore.getItemAsync(
+          `${PROFILE_NAME_PREFIX}${userId}`
+        ),
+        SecureStore.getItemAsync(
+          `${PROFILE_EMAIL_PREFIX}${userId}`
+        ),
+        SecureStore.getItemAsync(
+          `${PROFILE_IMAGE_PREFIX}${userId}`
+        ),
+        getNotificationsEnabled(userId),
+      ]);
+
+      setName(savedName || "Kry-Task User");
+      setEmail(savedEmail || "");
+      setProfileImage(savedImage || null);
+
+      setNotificationsEnabledState(notificationPreference);
+    } catch (error) {
+      console.error("PROFILE LOAD ERROR:", error);
+
+      Alert.alert(
+        "Profile Error",
+        "Unable to load your saved profile settings."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  // ===================================================
+  // PROFILE EDITING
+  // ===================================================
 
   const openEditModal = () => {
     setEditingName(name);
@@ -64,26 +184,311 @@ export default function ProfileScreen() {
     setEditModalVisible(true);
   };
 
-  const saveProfile = () => {
-    if (!editingName.trim() || !editingEmail.trim()) {
-      Alert.alert("Missing information", "Please enter your name and email.");
+  const saveProfile = async () => {
+    if (!userId) {
       return;
     }
 
-    setName(editingName.trim());
-    setEmail(editingEmail.trim());
-    setEditModalVisible(false);
+    const cleanName = editingName.trim();
+    const cleanEmail = editingEmail.trim();
 
-    Alert.alert("Profile updated", "Your changes have been saved on this screen.");
+    if (!cleanName) {
+      Alert.alert(
+        "Missing Name",
+        "Please enter your name."
+      );
+      return;
+    }
+
+    if (
+      cleanEmail &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+    ) {
+      Alert.alert(
+        "Invalid Email",
+        "Please enter a valid email address."
+      );
+      return;
+    }
+
+    try {
+      await Promise.all([
+        SecureStore.setItemAsync(
+          `${PROFILE_NAME_PREFIX}${userId}`,
+          cleanName
+        ),
+        SecureStore.setItemAsync(
+          `${PROFILE_EMAIL_PREFIX}${userId}`,
+          cleanEmail
+        ),
+      ]);
+
+      setName(cleanName);
+      setEmail(cleanEmail);
+
+      setEditModalVisible(false);
+
+      Alert.alert(
+        "Profile Saved",
+        "Your profile preferences have been saved on this device."
+      );
+    } catch (error) {
+      console.error("PROFILE SAVE ERROR:", error);
+
+      Alert.alert(
+        "Save Failed",
+        "Unable to save your profile."
+      );
+    }
+  };
+
+  // ===================================================
+  // PROFILE IMAGE PICKER
+  // ===================================================
+
+  const chooseProfilePicture = async () => {
+    if (!userId) {
+      return;
+    }
+
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert(
+          "Gallery Permission",
+          "Please allow Kry-Task to access your photo library."
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+
+      const imageUri = result.assets[0].uri;
+
+      await SecureStore.setItemAsync(
+        `${PROFILE_IMAGE_PREFIX}${userId}`,
+        imageUri
+      );
+
+      setProfileImage(imageUri);
+
+      Alert.alert(
+        "Profile Picture Updated",
+        "Your profile picture has been saved."
+      );
+    } catch (error) {
+      console.error("PROFILE IMAGE ERROR:", error);
+
+      Alert.alert(
+        "Image Error",
+        "Unable to select your profile picture."
+      );
+    }
+  };
+
+  const removeProfilePicture = () => {
+    if (!userId || !profileImage) {
+      return;
+    }
+
+    Alert.alert(
+      "Remove Profile Picture",
+      "Are you sure you want to remove your profile picture?",
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await SecureStore.deleteItemAsync(
+                `${PROFILE_IMAGE_PREFIX}${userId}`
+              );
+
+              setProfileImage(null);
+            } catch (error) {
+              Alert.alert(
+                "Error",
+                "Unable to remove your profile picture."
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // ===================================================
+  // NOTIFICATION SETTING
+  // ===================================================
+
+  const handleNotificationToggle = async (value: boolean) => {
+    if (!userId || notificationLoading) {
+      return;
+    }
+
+    setNotificationLoading(true);
+
+    try {
+      const success = await setNotificationsEnabled(
+        userId,
+        value
+      );
+
+      if (!success) {
+        setNotificationsEnabledState(false);
+
+        Alert.alert(
+          "Permission Required",
+          "Notification permission was not granted. Please enable notifications in your device settings."
+        );
+
+        return;
+      }
+
+      setNotificationsEnabledState(value);
+
+      Alert.alert(
+        value ? "Notifications Enabled" : "Notifications Disabled",
+        value
+          ? "Kry-Task reminders are now enabled."
+          : "Phone notifications have been turned off. Your in-app notification history is preserved."
+      );
+    } catch (error) {
+      console.error("NOTIFICATION SETTING ERROR:", error);
+
+      Alert.alert(
+        "Setting Failed",
+        "Unable to update notification preferences."
+      );
+
+      const currentValue = await getNotificationsEnabled(userId);
+
+      setNotificationsEnabledState(currentValue);
+    } finally {
+      setNotificationLoading(false);
+    }
+  };
+
+  // ===================================================
+  // RESET LOCAL APP DATA
+  // ===================================================
+
+  const handleResetApp = () => {
+    if (!userId || resetLoading) {
+      return;
+    }
+
+    Alert.alert(
+      "Reset App Data",
+      "This will permanently remove your local tasks, notification history and pending sync operations for this account.\n\nYour Supabase cloud data and account will NOT be deleted.\n\nThis action cannot be undone.",
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Reset Data",
+          style: "destructive",
+          onPress: performReset,
+        },
+      ]
+    );
+  };
+
+  const performReset = async () => {
+    if (!userId) {
+      return;
+    }
+
+    setResetLoading(true);
+
+    try {
+      // Cancel native notifications and clear notification history.
+      await clearLocalNotifications(userId);
+
+      // Clear this user's local tasks and pending sync operations.
+      await clearLocalUserData(userId);
+
+      Alert.alert(
+        "App Data Reset",
+        "Your local tasks, notifications and pending sync operations have been cleared.\n\nYour cloud account and Supabase data remain unchanged."
+      );
+    } catch (error) {
+      console.error("APP RESET ERROR:", error);
+
+      Alert.alert(
+        "Reset Failed",
+        "Unable to completely reset local app data. Please try again."
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  // ===================================================
+  // LOGOUT
+  // ===================================================
+
+  const performLogout = async () => {
+    if (logoutLoading) {
+      return;
+    }
+
+    setLogoutLoading(true);
+
+    try {
+      await logout();
+
+      // Let the root route handle the unauthenticated redirect.
+      router.replace("/");
+    } catch (error) {
+      console.error("LOGOUT ERROR:", error);
+
+      Alert.alert(
+        "Logout Failed",
+        "Unable to sign out. Please try again."
+      );
+    } finally {
+      setLogoutLoading(false);
+    }
   };
 
   const handleLogout = () => {
     Alert.alert(
-      "Sign out",
-      "Connect this action to your AuthContext logout function to sign out of Kry-Task.",
-      [{ text: "OK" }]
+      "Sign Out",
+      "Are you sure you want to sign out of Kry-Task?",
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Sign Out",
+          style: "destructive",
+          onPress: performLogout,
+        },
+      ]
     );
   };
+
+  // ===================================================
+  // SETTING ROW
+  // ===================================================
 
   const SettingRow = ({
     icon,
@@ -130,15 +535,40 @@ export default function ProfileScreen() {
     </Pressable>
   );
 
+  // ===================================================
+  // LOADING
+  // ===================================================
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar barStyle="light-content" />
+
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator
+            size="large"
+            color={C.red}
+          />
+
+          <Text style={styles.loadingText}>
+            Loading profile...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ===================================================
+  // UI
+  // ===================================================
+
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar
-        barStyle="light-content"
-        // backgroundColor={C.background}
-      />
+      <StatusBar barStyle="light-content" />
 
       <View style={styles.container}>
-        {/* Header */}
+        {/* HEADER */}
+
         <View style={styles.header}>
           <Pressable
             onPress={() => router.back()}
@@ -148,179 +578,288 @@ export default function ProfileScreen() {
           </Pressable>
 
           <View style={{ flex: 1 }}>
-            <Text style={styles.headerTitle}>My Profile</Text>
+            <Text style={styles.headerTitle}>
+              My Profile
+            </Text>
+
             <Text style={styles.headerSubtitle}>
-              Manage your account
+              Manage your account and app
             </Text>
           </View>
-
-          <Pressable
-            onPress={openEditModal}
-            style={styles.editHeaderButton}
-          >
-            <Edit3 size={17} color={C.red} />
-          </Pressable>
         </View>
 
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >
-          {/* Profile Card */}
+          {/* PROFILE CARD */}
+
           <View style={styles.profileCard}>
-            <View style={styles.avatarContainer}>
-              <View style={styles.avatar}>
-                <UserRound size={38} color={C.white} />
+            <Pressable
+              onPress={chooseProfilePicture}
+              style={styles.avatarContainer}
+            >
+              {profileImage ? (
+                <Image
+                  source={{ uri: profileImage }}
+                  style={styles.avatarImage}
+                />
+              ) : (
+                <View style={styles.avatar}>
+                  <UserRound
+                    size={39}
+                    color={C.white}
+                  />
+                </View>
+              )}
+
+              <View style={styles.cameraButton}>
+                <Camera
+                  size={15}
+                  color={C.white}
+                />
               </View>
+            </Pressable>
 
-              <View style={styles.onlineDot} />
-            </View>
+            <Text style={styles.profileName}>
+              {name}
+            </Text>
 
-            <Text style={styles.profileName}>{name}</Text>
-            <Text style={styles.profileEmail}>{email}</Text>
+            <Text style={styles.profileEmail}>
+              {email || "Add your email address"}
+            </Text>
 
             <View style={styles.accountBadge}>
-              <ShieldCheck size={13} color={C.green} />
+              <ShieldCheck
+                size={13}
+                color={C.green}
+              />
+
               <Text style={styles.accountBadgeText}>
                 Kry-Task Account
               </Text>
             </View>
 
-            <Pressable
-              onPress={openEditModal}
-              style={styles.editProfileButton}
-            >
-              <Edit3 size={15} color={C.white} />
-              <Text style={styles.editProfileText}>
-                Edit Profile
-              </Text>
-            </Pressable>
+            <View style={styles.profileActions}>
+              <Pressable
+                onPress={openEditModal}
+                style={styles.editProfileButton}
+              >
+                <Edit3 size={15} color={C.white} />
+
+                <Text style={styles.editProfileText}>
+                  Edit Profile
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={chooseProfilePicture}
+                style={styles.photoButton}
+              >
+                <ImagePlus
+                  size={17}
+                  color={C.red}
+                />
+              </Pressable>
+
+              {profileImage && (
+                <Pressable
+                  onPress={removeProfilePicture}
+                  style={styles.photoButton}
+                >
+                  <Trash2
+                    size={17}
+                    color={C.red}
+                  />
+                </Pressable>
+              )}
+            </View>
           </View>
 
-          {/* Activity */}
+          {/* ACCOUNT SETTINGS */}
+
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>
-              YOUR ACTIVITY
-            </Text>
-            <Text style={styles.sectionCaption}>
-              Overview
-            </Text>
-          </View>
-
-          <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
-              <View style={styles.statIcon}>
-                <Target size={19} color={C.red} />
-              </View>
-
-              <Text style={styles.statValue}>24</Text>
-              <Text style={styles.statLabel}>Total Tasks</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <View style={styles.statIcon}>
-                <CheckCircle2 size={19} color={C.green} />
-              </View>
-
-              <Text style={styles.statValue}>12</Text>
-              <Text style={styles.statLabel}>Completed</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <View style={styles.statIcon}>
-                <Clock3 size={19} color="#F5B942" />
-              </View>
-
-              <Text style={styles.statValue}>8</Text>
-              <Text style={styles.statLabel}>Pending</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <View style={styles.statIcon}>
-                <CalendarDays size={19} color="#8B7CFF" />
-              </View>
-
-              <Text style={styles.statValue}>6</Text>
-              <Text style={styles.statLabel}>Active Days</Text>
-            </View>
-          </View>
-
-          {/* Account Settings */}
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>
-              ACCOUNT & PREFERENCES
+              ACCOUNT
             </Text>
           </View>
 
           <View style={styles.settingsCard}>
             <SettingRow
-              icon={<UserRound size={19} color={C.white} />}
+              icon={
+                <UserRound
+                  size={19}
+                  color={C.white}
+                />
+              }
               title="Personal Information"
-              subtitle="Manage your name and email"
+              subtitle="Update your local profile details"
               onPress={openEditModal}
             />
 
             <View style={styles.rowDivider} />
 
             <SettingRow
-              icon={<Bell size={19} color={C.white} />}
-              title="Notifications"
-              subtitle="View your task notifications"
+              icon={
+                <Bell
+                  size={19}
+                  color={C.white}
+                />
+              }
+              title="Notification History"
+              subtitle="View and manage your notifications"
               onPress={() => router.push("/notifications")}
             />
+          </View>
 
-            <View style={styles.rowDivider} />
+          {/* NOTIFICATION PREFERENCE */}
 
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>
+              PREFERENCES
+            </Text>
+          </View>
+
+          <View style={styles.preferenceCard}>
+            <View style={styles.preferenceLeft}>
+              <View style={styles.settingIcon}>
+                <Bell
+                  size={19}
+                  color={C.white}
+                />
+              </View>
+
+              <View style={styles.settingTextContainer}>
+                <Text style={styles.settingTitle}>
+                  Push Notifications
+                </Text>
+
+                <Text style={styles.settingSubtitle}>
+                  {notificationsEnabled
+                    ? "Task reminders are enabled"
+                    : "Phone notifications are turned off"}
+                </Text>
+              </View>
+            </View>
+
+            {notificationLoading ? (
+              <ActivityIndicator color={C.red} />
+            ) : (
+              <Switch
+                value={notificationsEnabled}
+                onValueChange={handleNotificationToggle}
+                trackColor={{
+                  false: "#444444",
+                  true: "rgba(240,68,82,0.55)",
+                }}
+                thumbColor={
+                  notificationsEnabled
+                    ? C.red
+                    : "#D4D4D8"
+                }
+                ios_backgroundColor="#444444"
+              />
+            )}
+          </View>
+
+          <Text style={styles.preferenceDescription}>
+            Turning this off disables phone notifications.
+            Your in-app notification history remains available.
+          </Text>
+
+          {/* APP MANAGEMENT */}
+
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>
+              APP MANAGEMENT
+            </Text>
+          </View>
+
+          <View style={styles.settingsCard}>
             <SettingRow
-              icon={<Settings size={19} color={C.white} />}
-              title="App Settings"
-              subtitle="Manage your preferences"
-              onPress={() =>
-                Alert.alert("App Settings", "Settings options will be added here.")
+              icon={
+                <RefreshCw
+                  size={19}
+                  color={C.red}
+                />
               }
+              title="Reset App Data"
+              subtitle="Clear local tasks and pending sync data"
+              onPress={handleResetApp}
+              danger
             />
 
             <View style={styles.rowDivider} />
 
             <SettingRow
-              icon={<ShieldCheck size={19} color={C.white} />}
-              title="Privacy & Security"
-              subtitle="Manage account security"
-              onPress={() =>
-                Alert.alert("Privacy & Security", "Security settings will be added here.")
+              icon={
+                <HelpCircle
+                  size={19}
+                  color={C.white}
+                />
               }
-            />
-
-            <View style={styles.rowDivider} />
-
-            <SettingRow
-              icon={<HelpCircle size={19} color={C.white} />}
               title="Help & Support"
-              subtitle="Get help with Kry-Task"
+              subtitle="Learn how to use Kry-Task"
+              onPress={() => setHelpVisible(true)}
+            />
+
+            <View style={styles.rowDivider} />
+
+            <SettingRow
+              icon={
+                <ShieldCheck
+                  size={19}
+                  color={C.white}
+                />
+              }
+              title="Privacy & Security"
+              subtitle="Understand your local and cloud data"
               onPress={() =>
-                Alert.alert("Help & Support", "Support options will be added here.")
+                Alert.alert(
+                  "Privacy & Security",
+                  "Kry-Task stores authentication tokens securely on your device. Local task data is stored in SQLite, while your cloud account data is managed through Supabase."
+                )
               }
             />
           </View>
 
-          {/* Logout */}
+          {/* LOGOUT */}
+
           <Pressable
             onPress={handleLogout}
+            disabled={logoutLoading}
             style={styles.logoutButton}
           >
-            <LogOut size={18} color={C.red} />
-            <Text style={styles.logoutText}>
-              Sign Out
-            </Text>
+            {logoutLoading ? (
+              <ActivityIndicator color={C.red} />
+            ) : (
+              <>
+                <LogOut
+                  size={18}
+                  color={C.red}
+                />
+
+                <Text style={styles.logoutText}>
+                  Sign Out
+                </Text>
+              </>
+            )}
           </Pressable>
 
           <Text style={styles.versionText}>
             KRY-TASK · VERSION 1.0.0
           </Text>
+
+          <Text style={styles.footerText}>
+            Stay organized. Stay focused.
+          </Text>
         </ScrollView>
       </View>
 
-      {/* Edit Profile Modal */}
+      {/* ================================================= */}
+      {/* EDIT PROFILE MODAL */}
+      {/* ================================================= */}
+
       <Modal
         visible={editModalVisible}
         transparent
@@ -342,10 +881,15 @@ export default function ProfileScreen() {
               </Pressable>
             </View>
 
-            <Text style={styles.inputLabel}>FULL NAME</Text>
+            <Text style={styles.inputLabel}>
+              FULL NAME
+            </Text>
 
             <View style={styles.inputContainer}>
-              <UserRound size={18} color={C.muted} />
+              <UserRound
+                size={18}
+                color={C.muted}
+              />
 
               <TextInput
                 value={editingName}
@@ -353,13 +897,19 @@ export default function ProfileScreen() {
                 placeholder="Enter your name"
                 placeholderTextColor={C.muted}
                 style={styles.input}
+                maxLength={60}
               />
             </View>
 
-            <Text style={styles.inputLabel}>EMAIL ADDRESS</Text>
+            <Text style={styles.inputLabel}>
+              EMAIL ADDRESS
+            </Text>
 
             <View style={styles.inputContainer}>
-              <Mail size={18} color={C.muted} />
+              <Mail
+                size={18}
+                color={C.muted}
+              />
 
               <TextInput
                 value={editingEmail}
@@ -368,17 +918,147 @@ export default function ProfileScreen() {
                 placeholderTextColor={C.muted}
                 keyboardType="email-address"
                 autoCapitalize="none"
+                autoCorrect={false}
                 style={styles.input}
               />
             </View>
+
+            <Text style={styles.modalHint}>
+              These details are saved as local profile preferences.
+              They do not change your Supabase login credentials.
+            </Text>
 
             <Pressable
               onPress={saveProfile}
               style={styles.saveButton}
             >
-              <Check size={18} color={C.white} />
+              <Check
+                size={18}
+                color={C.white}
+              />
+
               <Text style={styles.saveButtonText}>
                 Save Changes
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ================================================= */}
+      {/* HELP & SUPPORT MODAL */}
+      {/* ================================================= */}
+
+      <Modal
+        visible={helpVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setHelpVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.helpModal}>
+            <View style={styles.modalHeader}>
+              <View>
+                <Text style={styles.modalTitle}>
+                  Help & Support
+                </Text>
+
+                <Text style={styles.helpSubtitle}>
+                  Kry-Task user guide
+                </Text>
+              </View>
+
+              <Pressable
+                onPress={() => setHelpVisible(false)}
+                style={styles.closeButton}
+              >
+                <X size={20} color={C.white} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+            >
+              <HelpItem
+                icon={
+                  <Smartphone
+                    size={18}
+                    color={C.red}
+                  />
+                }
+                title="Managing Tasks"
+                description="Create tasks from the Add Task screen. Select a date, title, priority and category. You can update or delete tasks from your task list."
+              />
+
+              <HelpItem
+                icon={
+                  <Bell
+                    size={18}
+                    color={C.red}
+                  />
+                }
+                title="Notifications"
+                description="Enable Push Notifications in your Profile to receive task reminders. Your device must also allow notifications for Kry-Task."
+              />
+
+              <HelpItem
+                icon={
+                  <RefreshCw
+                    size={18}
+                    color={C.red}
+                  />
+                }
+                title="Local Storage & Sync"
+                description="Tasks are stored locally on your device. Pending sync operations are kept until synchronization can be completed."
+              />
+
+              <HelpItem
+                icon={
+                  <Trash2
+                    size={18}
+                    color={C.red}
+                  />
+                }
+                title="Reset App Data"
+                description="Reset App Data removes this account's local tasks, notification history and pending sync operations. It does not delete your Supabase cloud data."
+              />
+
+              <HelpItem
+                icon={
+                  <ShieldCheck
+                    size={18}
+                    color={C.red}
+                  />
+                }
+                title="Account Security"
+                description="Your login session is stored using secure device storage. Signing out removes the locally stored authentication tokens."
+              />
+
+              <View style={styles.helpNote}>
+                <Info
+                  size={17}
+                  color={C.muted}
+                />
+
+                <Text style={styles.helpNoteText}>
+                  If you experience a technical issue, check your
+                  internet connection, notification permissions and
+                  app version before trying again.
+                </Text>
+              </View>
+            </ScrollView>
+
+            <Pressable
+              onPress={() => setHelpVisible(false)}
+              style={styles.saveButton}
+            >
+              <Check
+                size={18}
+                color={C.white}
+              />
+
+              <Text style={styles.saveButtonText}>
+                Got It
               </Text>
             </Pressable>
           </View>
@@ -387,6 +1067,42 @@ export default function ProfileScreen() {
     </SafeAreaView>
   );
 }
+
+// =====================================================
+// HELP ITEM
+// =====================================================
+
+function HelpItem({
+  icon,
+  title,
+  description,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+}) {
+  return (
+    <View style={styles.helpItem}>
+      <View style={styles.helpIcon}>
+        {icon}
+      </View>
+
+      <View style={styles.helpTextContainer}>
+        <Text style={styles.helpItemTitle}>
+          {title}
+        </Text>
+
+        <Text style={styles.helpItemDescription}>
+          {description}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+// =====================================================
+// STYLES
+// =====================================================
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -398,6 +1114,19 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: C.background,
     paddingHorizontal: 20,
+  },
+
+  loadingContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+
+  loadingText: {
+    color: C.muted,
+    fontSize: 12,
+    fontWeight: "600",
   },
 
   header: {
@@ -429,15 +1158,6 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  editHeaderButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    backgroundColor: "rgba(240,68,82,0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
   scrollContent: {
     paddingBottom: 35,
   },
@@ -448,7 +1168,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.border,
     borderRadius: 22,
-    padding: 23,
+    padding: 22,
   },
 
   avatarContainer: {
@@ -457,8 +1177,8 @@ const styles = StyleSheet.create({
   },
 
   avatar: {
-    width: 85,
-    height: 85,
+    width: 86,
+    height: 86,
     borderRadius: 28,
     backgroundColor: "#302126",
     borderWidth: 2,
@@ -467,16 +1187,26 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
-  onlineDot: {
+  avatarImage: {
+    width: 86,
+    height: 86,
+    borderRadius: 28,
+    borderWidth: 2,
+    borderColor: "rgba(240,68,82,0.65)",
+  },
+
+  cameraButton: {
     position: "absolute",
-    width: 15,
-    height: 15,
-    borderRadius: 8,
-    backgroundColor: C.green,
-    borderWidth: 3,
+    right: -5,
+    bottom: -4,
+    width: 29,
+    height: 29,
+    borderRadius: 11,
+    backgroundColor: C.red,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
     borderColor: C.surface,
-    right: -2,
-    bottom: 3,
   },
 
   profileName: {
@@ -495,7 +1225,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    marginTop: 14,
+    marginTop: 13,
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 20,
@@ -508,16 +1238,23 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
+  profileActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    width: "100%",
+    marginTop: 20,
+  },
+
   editProfileButton: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    width: "100%",
     backgroundColor: C.red,
     borderRadius: 12,
     paddingVertical: 13,
-    marginTop: 21,
   },
 
   editProfileText: {
@@ -526,10 +1263,18 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
-  sectionHeader: {
-    flexDirection: "row",
+  photoButton: {
+    width: 43,
+    height: 43,
+    borderRadius: 12,
+    backgroundColor: C.surface2,
+    borderWidth: 1,
+    borderColor: C.border,
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "center",
+  },
+
+  sectionHeader: {
     marginTop: 26,
     marginBottom: 13,
   },
@@ -539,51 +1284,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
     letterSpacing: 1.3,
-  },
-
-  sectionCaption: {
-    color: C.red,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-
-  statsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: 11,
-  },
-
-  statCard: {
-    width: "48.5%",
-    aspectRatio: 1.45,
-    backgroundColor: C.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: C.border,
-    padding: 13,
-    justifyContent: "space-between",
-  },
-
-  statIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: C.surface2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  statValue: {
-    color: C.white,
-    fontSize: 23,
-    fontWeight: "800",
-  },
-
-  statLabel: {
-    color: C.muted,
-    fontSize: 11,
-    fontWeight: "600",
   },
 
   settingsCard: {
@@ -635,6 +1335,33 @@ const styles = StyleSheet.create({
     backgroundColor: C.border,
   },
 
+  preferenceCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: C.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.border,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+
+  preferenceLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    marginRight: 10,
+  },
+
+  preferenceDescription: {
+    color: C.muted,
+    fontSize: 10,
+    lineHeight: 16,
+    marginTop: 9,
+    marginHorizontal: 3,
+  },
+
   logoutButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -645,7 +1372,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(240,68,82,0.20)",
     borderRadius: 13,
     paddingVertical: 14,
-    marginTop: 23,
+    marginTop: 25,
   },
 
   logoutText: {
@@ -662,6 +1389,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
     marginTop: 23,
   },
+
+  footerText: {
+    color: "#55555C",
+    fontSize: 10,
+    textAlign: "center",
+    marginTop: 7,
+  },
+
+  // MODALS
 
   modalOverlay: {
     flex: 1,
@@ -682,7 +1418,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 24,
+    marginBottom: 22,
   },
 
   modalTitle: {
@@ -692,8 +1428,8 @@ const styles = StyleSheet.create({
   },
 
   closeButton: {
-    width: 34,
-    height: 34,
+    width: 35,
+    height: 35,
     borderRadius: 11,
     backgroundColor: C.surface2,
     alignItems: "center",
@@ -727,6 +1463,13 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
 
+  modalHint: {
+    color: C.muted,
+    fontSize: 10,
+    lineHeight: 16,
+    marginTop: 12,
+  },
+
   saveButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -735,12 +1478,81 @@ const styles = StyleSheet.create({
     backgroundColor: C.red,
     borderRadius: 12,
     paddingVertical: 14,
-    marginTop: 25,
+    marginTop: 22,
   },
 
   saveButtonText: {
     color: C.white,
     fontSize: 13,
     fontWeight: "800",
+  },
+
+  // HELP MODAL
+
+  helpModal: {
+    backgroundColor: C.surface,
+    borderRadius: 21,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: C.border,
+    maxHeight: "85%",
+  },
+
+  helpSubtitle: {
+    color: C.muted,
+    fontSize: 11,
+    marginTop: 5,
+  },
+
+  helpItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: C.border,
+  },
+
+  helpIcon: {
+    width: 37,
+    height: 37,
+    borderRadius: 11,
+    backgroundColor: C.surface2,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+
+  helpTextContainer: {
+    flex: 1,
+  },
+
+  helpItemTitle: {
+    color: C.white,
+    fontSize: 12,
+    fontWeight: "800",
+    marginBottom: 5,
+  },
+
+  helpItemDescription: {
+    color: C.muted,
+    fontSize: 10,
+    lineHeight: 16,
+  },
+
+  helpNote: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 9,
+    backgroundColor: C.surface2,
+    padding: 12,
+    borderRadius: 12,
+    marginTop: 16,
+  },
+
+  helpNoteText: {
+    flex: 1,
+    color: C.muted,
+    fontSize: 10,
+    lineHeight: 16,
   },
 });
