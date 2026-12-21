@@ -1,9 +1,21 @@
+
+# Python virtual environments
 .venv/
 venv/
 env/
+
+# Python cache
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+
+# Environment and logs
 .env
+.env.*
 *.log
+
+# Machine learning model caches
+.cache/
+.cache/huggingface/
+models/
