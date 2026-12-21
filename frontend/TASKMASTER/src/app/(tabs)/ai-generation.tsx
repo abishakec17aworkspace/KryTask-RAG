@@ -1,3 +1,4 @@
+
 import React, { useRef, useState } from "react";
 import {
   View,
@@ -10,28 +11,32 @@ import {
   Platform,
   ActivityIndicator,
   Alert,
+  Keyboard,
 } from "react-native";
 
 import * as SecureStore from "expo-secure-store";
+import Markdown from "react-native-markdown-display";
 
 import {
   Bot,
   User,
   Send,
   MessageCircle,
+  Database,
 } from "lucide-react-native";
 
 // --------------------------------------------------
 // API CONFIGURATION
 // --------------------------------------------------
 
-// Replace this with your computer's current IPv4 address.
-// Example: http://192.168.1.100:8000
-//
-// Do not use localhost when testing from a physical phone.
 const API_BASE_URL = "http://192.168.43.131:8000";
 
 const CHAT_ENDPOINT = `${API_BASE_URL}/rag/chat`;
+const INDEX_ENDPOINT = `${API_BASE_URL}/rag/index-tasks`;
+
+// --------------------------------------------------
+// TYPES
+// --------------------------------------------------
 
 type Message = {
   id: string;
@@ -45,32 +50,152 @@ type ChatResponse = {
   detail?: string | Array<{ msg?: string }>;
 };
 
+type IndexResponse = {
+  success?: boolean;
+  indexed_count?: number;
+  message?: string;
+  detail?: string | Array<{ msg?: string }>;
+};
+
+// --------------------------------------------------
+// MARKDOWN CLEANER
+// --------------------------------------------------
+
+const cleanMarkdown = (text: string): string => {
+  let result = text.trim();
+
+  // Remove outer Markdown code fences if the AI wraps
+  // its entire response inside ```markdown ... ```
+  result = result.replace(
+    /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i,
+    "$1"
+  );
+
+  // Convert escaped Markdown characters into real Markdown.
+  // Example: \*\*Important\*\* becomes **Important**
+  result = result.replace(/\\([*_~`#[\]])/g, "$1");
+
+  return result.trim();
+};
+
+// --------------------------------------------------
+// SCREEN
+// --------------------------------------------------
+
 export default function AIGenerationScreen() {
   const [message, setMessage] = useState("");
-
   const [isSending, setIsSending] = useState(false);
+  const [isIndexing, setIsIndexing] = useState(false);
 
   const scrollViewRef = useRef<ScrollView>(null);
+  const inputRef = useRef<TextInput>(null);
 
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "1",
       text:
-        "Hey! I'm your Kry-Task AI assistant. I can help you manage tasks, plan your day, organize projects, and improve your productivity. What would you like to do?",
+        "Hey! I'm your **Kry-Task AI Assistant**. 👋\n\nI can help you manage tasks, plan your day, organize projects, and improve your productivity.\n\nWhat would you like to do?",
       sender: "ai",
     },
   ]);
 
   // --------------------------------------------------
-  // SEND MESSAGE TO RAG BACKEND
+  // ACCESS TOKEN
+  // --------------------------------------------------
+
+  const getAccessToken = async (): Promise<string> => {
+    const token = await SecureStore.getItemAsync("access_token");
+
+    if (!token) {
+      throw new Error(
+        "Authentication token not found. Please log in again."
+      );
+    }
+
+    return token;
+  };
+
+  // --------------------------------------------------
+  // API ERROR HANDLER
+  // --------------------------------------------------
+
+  const getErrorMessage = (
+    detail?: string | Array<{ msg?: string }>,
+    fallback = "Something went wrong."
+  ) => {
+    if (typeof detail === "string") {
+      return detail;
+    }
+
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => item.msg ?? "Invalid request")
+        .join("\n");
+    }
+
+    return fallback;
+  };
+
+  // --------------------------------------------------
+  // INDEX TASKS
+  // --------------------------------------------------
+
+  const handleIndexTasks = async () => {
+    if (isIndexing) return;
+
+    Keyboard.dismiss();
+    setIsIndexing(true);
+
+    try {
+      const token = await getAccessToken();
+
+      const response = await fetch(INDEX_ENDPOINT, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      });
+
+      const responseData: IndexResponse = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          getErrorMessage(
+            responseData.detail,
+            "Unable to index your tasks."
+          )
+        );
+      }
+
+      Alert.alert(
+        "Task Indexing Completed",
+        `${responseData.message ?? "Task indexing completed successfully."}\n\nIndexed tasks: ${responseData.indexed_count ?? 0}`
+      );
+
+      console.log("RAG INDEXING RESULT:", responseData);
+    } catch (error) {
+      console.error("KRY TASK INDEXING ERROR:", error);
+
+      Alert.alert(
+        "Indexing Failed",
+        error instanceof Error
+          ? error.message
+          : "Something went wrong while indexing tasks."
+      );
+    } finally {
+      setIsIndexing(false);
+    }
+  };
+
+  // --------------------------------------------------
+  // SEND MESSAGE
   // --------------------------------------------------
 
   const handleSendMessage = async (customMessage?: string) => {
     const trimmedMessage = (customMessage ?? message).trim();
 
-    if (!trimmedMessage || isSending) {
-      return;
-    }
+    if (!trimmedMessage || isSending) return;
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -82,17 +207,16 @@ export default function AIGenerationScreen() {
     setMessage("");
     setIsSending(true);
 
+    // Keep the latest conversation visible.
+    setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({
+        animated: true,
+      });
+    }, 100);
+
     try {
-      // 1. Get the Supabase access token from SecureStore.
-      const token = await SecureStore.getItemAsync("access_token");
+      const token = await getAccessToken();
 
-      if (!token) {
-        throw new Error(
-          "Authentication token not found. Please log in again."
-        );
-      }
-
-      // 2. Send the question to the FastAPI RAG endpoint.
       const response = await fetch(CHAT_ENDPOINT, {
         method: "POST",
         headers: {
@@ -105,30 +229,22 @@ export default function AIGenerationScreen() {
         }),
       });
 
-      // 3. Read the backend response.
       const responseData: ChatResponse = await response.json();
 
       if (!response.ok) {
-        let errorMessage = "Unable to get a response from Kry AI.";
-
-        if (typeof responseData.detail === "string") {
-          errorMessage = responseData.detail;
-        } else if (Array.isArray(responseData.detail)) {
-          errorMessage = responseData.detail
-            .map((item) => item.msg ?? "Invalid request")
-            .join("\n");
-        } else if (responseData.message) {
-          errorMessage = responseData.message;
-        }
-
-        throw new Error(errorMessage);
+        throw new Error(
+          getErrorMessage(
+            responseData.detail,
+            responseData.message ??
+              "Unable to get a response from Kry AI."
+          )
+        );
       }
 
-      // 4. Extract the AI-generated answer.
       const aiAnswer =
         responseData.answer ??
         responseData.message ??
-        "The backend responded, but no answer field was found.";
+        "The backend responded, but no answer was returned.";
 
       const aiMessage: Message = {
         id: `${Date.now()}-ai`,
@@ -145,15 +261,22 @@ export default function AIGenerationScreen() {
           ? error.message
           : "Something went wrong while contacting Kry AI.";
 
-      const errorMessage: Message = {
-        id: `${Date.now()}-error`,
-        text: `Sorry, I couldn't process your request.\n\n${errorText}`,
-        sender: "ai",
-      };
-
-      setMessages((previous) => [...previous, errorMessage]);
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-error`,
+          text: `Sorry, I couldn't process your request.\n\n${errorText}`,
+          sender: "ai",
+        },
+      ]);
     } finally {
       setIsSending(false);
+
+      setTimeout(() => {
+        scrollViewRef.current?.scrollToEnd({
+          animated: true,
+        });
+      }, 150);
     }
   };
 
@@ -168,13 +291,71 @@ export default function AIGenerationScreen() {
   };
 
   // --------------------------------------------------
+  // RENDER MESSAGE
+  // --------------------------------------------------
+
+  const renderMessage = (item: Message) => {
+    const isAI = item.sender === "ai";
+
+    return (
+      <View
+        key={item.id}
+        style={[
+          styles.messageRow,
+          !isAI && styles.userMessageRow,
+        ]}
+      >
+        {isAI && (
+          <View style={styles.messageAvatar}>
+            <Bot size={15} color={COLORS.red} />
+          </View>
+        )}
+
+        <View
+          style={[
+            styles.messageBubble,
+            isAI ? styles.aiBubble : styles.userBubble,
+          ]}
+        >
+          {isAI ? (
+            <Markdown
+              style={markdownStyles}
+              mergeStyle={true}
+              rules={{
+                // Make bold text clearly visible.
+                strong: (node, children, parent, styles) => (
+                  <Text key={node.key} style={styles.strong}>
+                    {children}
+                  </Text>
+                ),
+              }}
+            >
+              {cleanMarkdown(item.text)}
+            </Markdown>
+          ) : (
+            <Text style={styles.userMessageText}>
+              {item.text}
+            </Text>
+          )}
+        </View>
+
+        {!isAI && (
+          <View style={styles.userAvatar}>
+            <User size={15} color={COLORS.white} />
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  // --------------------------------------------------
   // UI
   // --------------------------------------------------
 
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={Platform.OS === "ios" ? 85 : 0}
     >
       {/* HEADER */}
@@ -182,21 +363,46 @@ export default function AIGenerationScreen() {
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.botAvatar}>
-            <Bot size={22} color="#FFFFFF" />
-
+            <Bot size={22} color={COLORS.white} />
             <View style={styles.onlineIndicator} />
           </View>
 
-          <View>
-            <Text style={styles.heading}>Kry AI Assistant</Text>
+          <View style={styles.headerTextContainer}>
+            <Text style={styles.heading}>
+              Kry AI Assistant
+            </Text>
 
-            <View style={styles.statusRow}>
-              <Text style={styles.statusText}>
-                {isSending ? "Generating response..." : "Ready to assist"}
-              </Text>
-            </View>
+            <Text style={styles.statusText}>
+              {isIndexing
+                ? "Indexing your tasks..."
+                : isSending
+                ? "Generating response..."
+                : "Ready to assist"}
+            </Text>
           </View>
         </View>
+
+        <Pressable
+          style={[
+            styles.indexButton,
+            isIndexing && styles.indexButtonDisabled,
+          ]}
+          onPress={handleIndexTasks}
+          disabled={isIndexing}
+        >
+          {isIndexing ? (
+            <ActivityIndicator
+              size="small"
+              color={COLORS.white}
+            />
+          ) : (
+            <Database size={15} color={COLORS.white} />
+          )}
+
+          <Text style={styles.indexButtonText}>
+            {isIndexing ? "Indexing..." : "Index Tasks"}
+          </Text>
+        </Pressable>
       </View>
 
       {/* CHAT AREA */}
@@ -207,72 +413,34 @@ export default function AIGenerationScreen() {
         contentContainerStyle={styles.chatContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         onContentSizeChange={() =>
-          scrollViewRef.current?.scrollToEnd({ animated: true })
+          scrollViewRef.current?.scrollToEnd({
+            animated: true,
+          })
         }
       >
         <View style={styles.dateDivider}>
           <View style={styles.dividerLine} />
-
           <Text style={styles.dateText}>TODAY</Text>
-
           <View style={styles.dividerLine} />
         </View>
 
-        {/* CHAT MESSAGES */}
+        {messages.map(renderMessage)}
 
-        {messages.map((item) => {
-          const isAI = item.sender === "ai";
-
-          return (
-            <View
-              key={item.id}
-              style={[
-                styles.messageRow,
-                !isAI && styles.userMessageRow,
-              ]}
-            >
-              {isAI && (
-                <View style={styles.messageAvatar}>
-                  <Bot size={15} color="#F04452" />
-                </View>
-              )}
-
-              <View
-                style={[
-                  styles.messageBubble,
-                  isAI ? styles.aiBubble : styles.userBubble,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.messageText,
-                    !isAI && styles.userMessageText,
-                  ]}
-                >
-                  {item.text}
-                </Text>
-              </View>
-
-              {!isAI && (
-                <View style={styles.userAvatar}>
-                  <User size={15} color="#FFFFFF" />
-                </View>
-              )}
-            </View>
-          );
-        })}
-
-        {/* AI LOADING INDICATOR */}
+        {/* LOADING */}
 
         {isSending && (
           <View style={styles.loadingRow}>
             <View style={styles.messageAvatar}>
-              <Bot size={15} color="#F04452" />
+              <Bot size={15} color={COLORS.red} />
             </View>
 
             <View style={styles.loadingBubble}>
-              <ActivityIndicator size="small" color="#F04452" />
+              <ActivityIndicator
+                size="small"
+                color={COLORS.red}
+              />
 
               <Text style={styles.loadingText}>
                 Kry AI is thinking...
@@ -313,11 +481,12 @@ export default function AIGenerationScreen() {
         </View>
       </ScrollView>
 
-      {/* MESSAGE INPUT */}
+      {/* INPUT - MOVES ABOVE KEYBOARD */}
 
       <View style={styles.inputSection}>
         <View style={styles.inputBox}>
           <TextInput
+            ref={inputRef}
             value={message}
             onChangeText={setMessage}
             placeholder="Ask Kry AI anything..."
@@ -326,7 +495,8 @@ export default function AIGenerationScreen() {
             multiline
             maxLength={1000}
             editable={!isSending}
-            onSubmitEditing={() => handleSendMessage()}
+            returnKeyType="default"
+            blurOnSubmit={false}
           />
 
           <Pressable
@@ -339,15 +509,18 @@ export default function AIGenerationScreen() {
             ]}
           >
             {isSending ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <ActivityIndicator
+                size="small"
+                color={COLORS.white}
+              />
             ) : (
-              <Send size={17} color="#FFFFFF" />
+              <Send size={17} color={COLORS.white} />
             )}
           </Pressable>
         </View>
 
         <View style={styles.inputHintRow}>
-          <MessageCircle size={11} color="#77777F" />
+          <MessageCircle size={11} color={COLORS.muted} />
 
           <Text style={styles.inputHint}>
             Your AI productivity assistant
@@ -372,10 +545,164 @@ const COLORS = {
   text: "#EAEAEA",
   muted: "#929299",
   green: "#4ADE80",
+  blue: "#60A5FA",
 };
 
 // --------------------------------------------------
-// STYLES
+// MARKDOWN STYLES
+// --------------------------------------------------
+
+const markdownStyles = StyleSheet.create({
+  body: {
+    color: COLORS.text,
+    fontSize: 13,
+    lineHeight: 21,
+  },
+
+  heading1: {
+    color: COLORS.white,
+    fontSize: 23,
+    fontWeight: "800",
+    lineHeight: 30,
+    marginTop: 12,
+    marginBottom: 10,
+  },
+
+  heading2: {
+    color: COLORS.white,
+    fontSize: 19,
+    fontWeight: "800",
+    lineHeight: 26,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+
+  heading3: {
+    color: COLORS.red,
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 23,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+
+  paragraph: {
+    color: COLORS.text,
+    fontSize: 13,
+    lineHeight: 21,
+    marginTop: 3,
+    marginBottom: 9,
+  },
+
+  strong: {
+    color: COLORS.white,
+    fontWeight: "800",
+  },
+
+  em: {
+    color: "#D5D5D8",
+    fontStyle: "italic",
+  },
+
+  link: {
+    color: COLORS.blue,
+    textDecorationLine: "underline",
+    fontWeight: "600",
+  },
+
+  blockquote: {
+    backgroundColor: "#222226",
+    borderLeftColor: COLORS.red,
+    borderLeftWidth: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginVertical: 9,
+  },
+
+  bullet_list: {
+    marginVertical: 5,
+  },
+
+  ordered_list: {
+    marginVertical: 5,
+  },
+
+  list_item: {
+    marginVertical: 3,
+  },
+
+  bullet_list_icon: {
+    color: COLORS.red,
+    fontSize: 13,
+  },
+
+  ordered_list_icon: {
+    color: COLORS.red,
+    fontWeight: "700",
+  },
+
+  code_inline: {
+    color: "#F9A8D4",
+    backgroundColor: "#29202A",
+    fontSize: 12,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    paddingHorizontal: 5,
+  },
+
+  fence: {
+    color: "#E5E7EB",
+    backgroundColor: "#101014",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 9,
+    padding: 12,
+    marginVertical: 9,
+    fontSize: 11,
+    lineHeight: 18,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+
+  code_block: {
+    color: "#E5E7EB",
+    backgroundColor: "#101014",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 9,
+    padding: 12,
+    marginVertical: 9,
+    fontSize: 11,
+    lineHeight: 18,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+
+  hr: {
+    backgroundColor: COLORS.border,
+    height: 1,
+    marginVertical: 12,
+  },
+
+  table: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 7,
+  },
+
+  th: {
+    backgroundColor: "#29292E",
+    color: COLORS.white,
+    fontWeight: "800",
+    padding: 7,
+  },
+
+  td: {
+    color: COLORS.text,
+    padding: 7,
+    borderColor: COLORS.border,
+  },
+});
+
+// --------------------------------------------------
+// MAIN STYLES
 // --------------------------------------------------
 
 const styles = StyleSheet.create({
@@ -384,11 +711,11 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
 
-  // Header
+  // HEADER
 
   header: {
-    height: 76,
-    paddingHorizontal: 17,
+    minHeight: 76,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -401,6 +728,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
+    flex: 1,
+  },
+
+  headerTextContainer: {
+    flexShrink: 1,
   },
 
   botAvatar: {
@@ -430,19 +762,37 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
 
-  statusRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    marginTop: 5,
-  },
-
   statusText: {
     color: COLORS.muted,
     fontSize: 9,
+    marginTop: 5,
   },
 
-  // Chat
+  // INDEX BUTTON
+
+  indexButton: {
+    minHeight: 36,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.red,
+    borderRadius: 9,
+    marginLeft: 8,
+  },
+
+  indexButtonDisabled: {
+    opacity: 0.65,
+  },
+
+  indexButtonText: {
+    color: COLORS.white,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+
+  // CHAT
 
   chatArea: {
     flex: 1,
@@ -451,6 +801,7 @@ const styles = StyleSheet.create({
   chatContent: {
     padding: 16,
     paddingBottom: 25,
+    flexGrow: 1,
   },
 
   dateDivider: {
@@ -525,17 +876,13 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 4,
   },
 
-  messageText: {
-    color: COLORS.text,
+  userMessageText: {
+    color: COLORS.white,
     fontSize: 12,
     lineHeight: 19,
   },
 
-  userMessageText: {
-    color: COLORS.white,
-  },
-
-  // Loading
+  // LOADING
 
   loadingRow: {
     flexDirection: "row",
@@ -561,7 +908,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
 
-  // Quick Prompts
+  // QUICK PROMPTS
 
   quickPromptSection: {
     marginLeft: 38,
@@ -601,12 +948,12 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 
-  // Input
+  // INPUT
 
   inputSection: {
     paddingHorizontal: 14,
     paddingTop: 12,
-    paddingBottom: Platform.OS === "ios" ? 18 : 70,
+    paddingBottom: Platform.OS === "ios" ? 12 : 10,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
     backgroundColor: COLORS.background,
@@ -626,7 +973,7 @@ const styles = StyleSheet.create({
   textInput: {
     flex: 1,
     color: COLORS.white,
-    fontSize: 12,
+    fontSize: 13,
     maxHeight: 90,
     paddingVertical: 11,
   },

@@ -1,12 +1,10 @@
+
 class ContextBuilder:
 
-    def build_context(
-        self,
-        documents: list
-    ) -> str:
+    def build_context(self, documents: list) -> str:
 
         if not documents:
-            return "No relevant tasks were found."
+            return "No relevant tasks were found in the database."
 
         context_parts = []
 
@@ -15,18 +13,20 @@ class ContextBuilder:
             start=1
         ):
 
-            context_parts.append(
-                f"""
-Relevant Task {index}
+            task_context = f"""
+TASK {index}
+
+Task ID: {document["task_id"]}
 
 Title: {document["title"]}
 
-Content:
+Task Information:
 {document["content"]}
 
-Similarity:
+Similarity Score:
 {document["similarity"]}
 """
-            )
+
+            context_parts.append(task_context.strip())
 
         return "\n\n".join(context_parts)

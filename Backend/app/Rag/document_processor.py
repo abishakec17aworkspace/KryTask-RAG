@@ -26,10 +26,7 @@ End Time: {task.end_time or "Not specified"}
 
         return content.strip()
 
-    def process_tasks(
-        self,
-        tasks: List[Task]
-    ) -> List[str]:
+    def process_tasks(self, tasks: List[Task]) -> List[str]:
 
         return [
             self.process_task(task)

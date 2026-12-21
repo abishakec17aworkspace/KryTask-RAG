@@ -1,3 +1,4 @@
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -22,20 +23,27 @@ class SemanticRetriever:
         top_k: int = 5
     ):
 
-        query_embedding = (
-            self.embedding_service.generate_embedding(
-                question
-            )
+        # STEP 1: Generate question embedding
+
+        query_embedding = self.embedding_service.generate_embedding(
+            question
         )
+
+        if len(query_embedding) != 384:
+            raise ValueError(
+                "Question embedding must contain 384 dimensions."
+            )
 
         vector = (
             "["
             + ",".join(
-                str(value)
+                str(float(value))
                 for value in query_embedding
             )
             + "]"
         )
+
+        # STEP 2: Semantic search
 
         query = text("""
             SELECT
@@ -61,17 +69,24 @@ class SemanticRetriever:
             LIMIT :top_k
         """)
 
+        # STEP 3: Execute query
+
         results = self.db.execute(
             query,
             {
                 "embedding": vector,
                 "user_id": user_id,
-                "top_k": top_k
+                "top_k": max(1, min(top_k, 20))
             }
         ).mappings().all()
 
-        return [
-            {
+        # STEP 4: Return retrieved documents
+
+        retrieved_documents = []
+
+        for item in results:
+
+            retrieved_documents.append({
                 "task_id": str(item["task_id"]),
                 "title": item["title"],
                 "content": item["content"],
@@ -79,6 +94,10 @@ class SemanticRetriever:
                     float(item["similarity"]),
                     4
                 )
-            }
-            for item in results
-        ]
+            })
+
+        print(
+            f"Retrieved {len(retrieved_documents)} relevant tasks."
+        )
+
+        return retrieved_documents
