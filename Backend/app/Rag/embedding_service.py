@@ -3,9 +3,6 @@ from functools import lru_cache
 from threading import Lock
 from typing import List
 
-import numpy as np
-from sentence_transformers import SentenceTransformer
-
 
 class EmbeddingService:
 
@@ -14,28 +11,22 @@ class EmbeddingService:
         model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
     ):
         self.model_name = model_name
-
-        # Model is not loaded during initialization
         self.model = None
-
-        # Prevent multiple model loads at the same time
+        self.dimension = 384
         self._model_lock = Lock()
 
-        # all-MiniLM-L6-v2 produces 384-dimensional embeddings
-        self.dimension = 384
-
-        print("EmbeddingService initialized. Model loading is deferred.")
+        print("Embedding service initialized. Model not loaded yet.")
 
     def _load_model(self):
 
         if self.model is None:
-
             with self._model_lock:
 
-                # Check again after acquiring the lock
                 if self.model is None:
+                    print("Loading Sentence Transformer model...")
 
-                    print("Loading embedding model...")
+                    # Heavy imports happen only when embeddings are requested
+                    from sentence_transformers import SentenceTransformer
 
                     self.model = SentenceTransformer(
                         self.model_name,
@@ -45,7 +36,6 @@ class EmbeddingService:
                     self.dimension = self.model.get_embedding_dimension()
 
                     print("Embedding model loaded successfully.")
-                    print(f"Embedding dimensions: {self.dimension}")
 
         return self.model
 
@@ -53,6 +43,8 @@ class EmbeddingService:
 
         if not text or not text.strip():
             raise ValueError("Text cannot be empty.")
+
+        import numpy as np
 
         model = self._load_model()
 
@@ -76,6 +68,8 @@ class EmbeddingService:
         if any(not text or not text.strip() for text in texts):
             raise ValueError("Texts cannot contain empty values.")
 
+        import numpy as np
+
         model = self._load_model()
 
         embeddings = model.encode(
@@ -91,5 +85,4 @@ class EmbeddingService:
 
 @lru_cache(maxsize=1)
 def get_embedding_service():
-
     return EmbeddingService()
