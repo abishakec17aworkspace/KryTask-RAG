@@ -37,6 +37,29 @@ const hasColumn = async (
 };
 
 // --------------------------------------------------
+// ADD MISSING COLUMN
+// --------------------------------------------------
+
+const addColumnIfMissing = async (
+  db: SQLite.SQLiteDatabase,
+  tableName: string,
+  columnName: string,
+  definition: string
+): Promise<void> => {
+  const exists = await hasColumn(db, tableName, columnName);
+
+  if (!exists) {
+    console.log(
+      `DATABASE MIGRATION: Adding ${tableName}.${columnName}`
+    );
+
+    await db.execAsync(
+      `ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`
+    );
+  }
+};
+
+// --------------------------------------------------
 // INITIALIZE DATABASE
 // --------------------------------------------------
 
@@ -52,81 +75,42 @@ export const initializeDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
 
-      -- =========================================
-      -- TASKS TABLE
-      -- =========================================
-
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY NOT NULL,
-
         user_id TEXT NOT NULL,
-
         server_id TEXT,
-
         title TEXT NOT NULL,
-
         description TEXT,
-
         task_date TEXT NOT NULL,
-
         start_time TEXT,
-
         end_time TEXT,
-
         priority TEXT NOT NULL DEFAULT 'medium',
-
         category TEXT,
-
         status TEXT NOT NULL DEFAULT 'pending',
-
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
         sync_status TEXT NOT NULL DEFAULT 'pending',
-
         is_deleted INTEGER NOT NULL DEFAULT 0
       );
 
-      -- =========================================
-      -- SYNC QUEUE TABLE
-      -- =========================================
-
       CREATE TABLE IF NOT EXISTS sync_queue (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-
         task_id TEXT NOT NULL,
-
         user_id TEXT NOT NULL,
-
         operation TEXT NOT NULL,
-
         payload TEXT,
-
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
         retry_count INTEGER NOT NULL DEFAULT 0
       );
 
-      -- =========================================
-      -- NOTIFICATIONS TABLE
-      -- =========================================
-
       CREATE TABLE IF NOT EXISTS notifications (
         id TEXT PRIMARY KEY NOT NULL,
-
         task_id TEXT,
-
         user_id TEXT NOT NULL,
-
         title TEXT NOT NULL,
-
         message TEXT,
-
         scheduled_at TEXT,
-
         is_read INTEGER NOT NULL DEFAULT 0,
-
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
         FOREIGN KEY (task_id)
@@ -136,36 +120,116 @@ export const initializeDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
     `);
 
     // =========================================
-    // MIGRATIONS
+    // TASK TABLE MIGRATIONS
     // =========================================
 
-    if (!(await hasColumn(db, "tasks", "server_id"))) {
-      await db.execAsync(`
-        ALTER TABLE tasks
-        ADD COLUMN server_id TEXT;
-      `);
-    }
+    await addColumnIfMissing(db, "tasks", "server_id", "TEXT");
 
-    if (!(await hasColumn(db, "tasks", "sync_status"))) {
-      await db.execAsync(`
-        ALTER TABLE tasks
-        ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'pending';
-      `);
-    }
+    await addColumnIfMissing(
+      db,
+      "tasks",
+      "sync_status",
+      "TEXT NOT NULL DEFAULT 'pending'"
+    );
 
-    if (!(await hasColumn(db, "tasks", "is_deleted"))) {
-      await db.execAsync(`
-        ALTER TABLE tasks
-        ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;
-      `);
-    }
+    await addColumnIfMissing(
+      db,
+      "tasks",
+      "is_deleted",
+      "INTEGER NOT NULL DEFAULT 0"
+    );
 
-    if (!(await hasColumn(db, "sync_queue", "retry_count"))) {
-      await db.execAsync(`
-        ALTER TABLE sync_queue
-        ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0;
-      `);
-    }
+    // =========================================
+    // SYNC QUEUE MIGRATIONS
+    // =========================================
+
+    await addColumnIfMissing(db, "sync_queue", "task_id", "TEXT");
+
+    await addColumnIfMissing(db, "sync_queue", "user_id", "TEXT");
+
+    await addColumnIfMissing(
+      db,
+      "sync_queue",
+      "operation",
+      "TEXT NOT NULL DEFAULT 'create'"
+    );
+
+    await addColumnIfMissing(db, "sync_queue", "payload", "TEXT");
+
+    await addColumnIfMissing(db, "sync_queue", "created_at", "TEXT");
+
+    await addColumnIfMissing(
+      db,
+      "sync_queue",
+      "retry_count",
+      "INTEGER NOT NULL DEFAULT 0"
+    );
+
+    // Populate missing timestamps in old queue records.
+    await db.runAsync(`
+      UPDATE sync_queue
+      SET created_at = CURRENT_TIMESTAMP
+      WHERE created_at IS NULL
+    `);
+
+    // =========================================
+    // NOTIFICATION MIGRATIONS
+    // =========================================
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "task_id",
+      "TEXT"
+    );
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "user_id",
+      "TEXT"
+    );
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "title",
+      "TEXT"
+    );
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "message",
+      "TEXT"
+    );
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "scheduled_at",
+      "TEXT"
+    );
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "is_read",
+      "INTEGER NOT NULL DEFAULT 0"
+    );
+
+    await addColumnIfMissing(
+      db,
+      "notifications",
+      "created_at",
+      "TEXT"
+    );
+
+    await db.runAsync(`
+      UPDATE notifications
+      SET created_at = CURRENT_TIMESTAMP
+      WHERE created_at IS NULL
+    `);
 
     // =========================================
     // INDEXES
@@ -206,7 +270,29 @@ export const initializeDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
       ON notifications(scheduled_at);
     `);
 
-    console.log("KRY-TASK LOCAL DATABASE INITIALIZED");
+    // =========================================
+    // DATABASE VERIFICATION
+    // =========================================
+
+    const queueColumns = await db.getAllAsync<{
+      name: string;
+      type: string;
+    }>("PRAGMA table_info(sync_queue)");
+
+    console.log("SYNC QUEUE DATABASE COLUMNS:", queueColumns);
+
+    const taskCount = await db.getFirstAsync<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM tasks"
+    );
+
+    const queueCount = await db.getFirstAsync<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM sync_queue"
+    );
+
+    console.log("LOCAL TASK COUNT:", taskCount?.count ?? 0);
+    console.log("SYNC QUEUE COUNT:", queueCount?.count ?? 0);
+
+    console.log("KRY-TASK LOCAL DATABASE INITIALIZED SUCCESSFULLY");
 
     return db;
   })();
@@ -214,8 +300,11 @@ export const initializeDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
   try {
     return await initializationPromise;
   } catch (error) {
+    console.error("DATABASE INITIALIZATION FAILED:", error);
+
     initializationPromise = null;
     databaseInstance = null;
+
     throw error;
   }
 };
@@ -235,21 +324,25 @@ export const getDatabase = async (): Promise<SQLite.SQLiteDatabase> => {
 export const clearLocalUserData = async (
   userId: string
 ): Promise<void> => {
+  if (!userId) {
+    throw new Error("User ID is required.");
+  }
+
   const db = await getDatabase();
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `DELETE FROM notifications WHERE user_id = ?`,
+      "DELETE FROM notifications WHERE user_id = ?",
       [userId]
     );
 
     await db.runAsync(
-      `DELETE FROM sync_queue WHERE user_id = ?`,
+      "DELETE FROM sync_queue WHERE user_id = ?",
       [userId]
     );
 
     await db.runAsync(
-      `DELETE FROM tasks WHERE user_id = ?`,
+      "DELETE FROM tasks WHERE user_id = ?",
       [userId]
     );
   });
@@ -265,9 +358,9 @@ export const resetLocalAppData = async (): Promise<void> => {
   const db = await getDatabase();
 
   await db.withTransactionAsync(async () => {
-    await db.runAsync(`DELETE FROM notifications`);
-    await db.runAsync(`DELETE FROM sync_queue`);
-    await db.runAsync(`DELETE FROM tasks`);
+    await db.runAsync("DELETE FROM notifications");
+    await db.runAsync("DELETE FROM sync_queue");
+    await db.runAsync("DELETE FROM tasks");
   });
 
   console.log("ALL KRY-TASK LOCAL DATA CLEARED");
@@ -280,6 +373,7 @@ export const resetLocalAppData = async (): Promise<void> => {
 export const closeDatabase = async (): Promise<void> => {
   if (databaseInstance) {
     await databaseInstance.closeAsync();
+
     databaseInstance = null;
     initializationPromise = null;
   }

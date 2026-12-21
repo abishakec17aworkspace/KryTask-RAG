@@ -39,8 +39,9 @@ import {
   Trash2,
   ChevronDown,
   ChevronUp,
-  TrendingUp,
   Lightbulb,
+  Target,
+  TrendingUp,
 } from "lucide-react-native";
 
 import Svg, {
@@ -84,6 +85,21 @@ type Priority =
   | "medium"
   | "high"
   | "urgent";
+
+type SuggestionType =
+  | "priority"
+  | "success"
+  | "progress"
+  | "tip"
+  | "warning";
+
+type AISuggestion = {
+  id: string;
+  title: string;
+  message: string;
+  strategy: string;
+  type: SuggestionType;
+};
 
 // ============================================
 // DATE
@@ -170,6 +186,60 @@ const getStartTime = (task: LocalTask): string => {
   return task.start_time
     ? formatTime(task.start_time)
     : "Anytime";
+};
+
+const timeToMinutes = (
+  time: string | null
+): number | null => {
+  if (!time) return null;
+
+  const value = time.trim().toUpperCase();
+
+  const match = value.match(
+    /^(\d{1,2}):(\d{2})\s*(AM|PM)?$/
+  );
+
+  if (!match) return null;
+
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const period = match[3];
+
+  if (
+    hours > 23 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+
+  if (period) {
+    if (hours < 1 || hours > 12) return null;
+
+    if (period === "AM" && hours === 12) {
+      hours = 0;
+    }
+
+    if (period === "PM" && hours !== 12) {
+      hours += 12;
+    }
+  }
+
+  return hours * 60 + minutes;
+};
+
+const getPriorityWeight = (
+  priority: Priority
+): number => {
+  switch (priority) {
+    case "urgent":
+      return 4;
+    case "high":
+      return 3;
+    case "medium":
+      return 2;
+    default:
+      return 1;
+  }
 };
 
 // ============================================
@@ -279,7 +349,6 @@ export default function TodayTasksScreen() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
 
-  // Daily Progress dropdown only
   const [showDailyProgress, setShowDailyProgress] = useState(false);
 
   // ==========================================
@@ -455,93 +524,260 @@ export default function TodayTasksScreen() {
     task => task.status === "failed"
   ).length;
 
+  const completionPercentage =
+    tasks.length > 0
+      ? Math.round((completedCount / tasks.length) * 100)
+      : 0;
+
   // ==========================================
-  // AI SUGGESTIONS
+  // KRY AI DAILY STRATEGY ENGINE
   // ==========================================
 
-  const aiSuggestions = useMemo(() => {
-    const suggestions: {
-      id: string;
-      title: string;
-      message: string;
-      type: "priority" | "success" | "progress" | "tip";
-    }[] = [];
+  const aiSuggestions = useMemo<AISuggestion[]>(() => {
+    const suggestions: AISuggestion[] = [];
 
     if (tasks.length === 0) {
-      suggestions.push({
-        id: "empty",
-        title: "Let's plan your day!",
-        message:
-          "You don't have any tasks scheduled today. Add your first task and start building a productive routine.",
-        type: "tip",
-      });
-
-      return suggestions;
+      return [
+        {
+          id: "empty",
+          title: "Create your daily direction",
+          message:
+            "Your schedule is currently empty. Start by adding one meaningful task that moves an important goal forward.",
+          strategy:
+            "Choose one achievable task, give it a clear time slot, and build the rest of your day around it.",
+          type: "tip",
+        },
+      ];
     }
 
-    const pendingPriorityTasks = priorityTasks.filter(
+    const pendingTasks = tasks.filter(
       task => task.status === "pending"
     );
 
-    if (pendingPriorityTasks.length > 0) {
+    const completedTasks = tasks.filter(
+      task => task.status === "completed"
+    );
+
+    const failedTasks = tasks.filter(
+      task => task.status === "failed"
+    );
+
+    const sortedPending = [...pendingTasks].sort((a, b) => {
+      const priorityDifference =
+        getPriorityWeight(b.priority) -
+        getPriorityWeight(a.priority);
+
+      if (priorityDifference !== 0) {
+        return priorityDifference;
+      }
+
+      return (a.start_time || "99:99").localeCompare(
+        b.start_time || "99:99"
+      );
+    });
+
+    const nextTask = sortedPending[0];
+
+    const urgentTasks = pendingTasks.filter(
+      task => task.priority === "urgent"
+    );
+
+    const highTasks = pendingTasks.filter(
+      task => task.priority === "high"
+    );
+
+    // 1. ALL TASKS COMPLETED
+
+    if (completedCount === tasks.length) {
+      return [
+        {
+          id: "all-completed",
+          title: "You completed your entire schedule!",
+          message:
+            `Outstanding work! You finished all ${tasks.length} task(s) scheduled for today.`,
+          strategy:
+            "Avoid adding unnecessary work just to stay busy. Review what you accomplished, prepare for tomorrow, and give yourself time to recover.",
+          type: "success",
+        },
+      ];
+    }
+
+    // 2. FAILED TASKS
+
+    if (failedTasks.length > 0) {
+      const failedTask = failedTasks[0];
+
       suggestions.push({
-        id: "priority",
-        title: "Your priority needs attention",
+        id: "failed-review",
+        title: "Recover unfinished work",
         message:
-          `You have ${pendingPriorityTasks.length} high or urgent task(s) waiting. Try completing your most important task first to make your day easier.`,
+          `"${failedTask.title}" needs another look. You currently have ${failedTasks.length} failed task(s).`,
+        strategy:
+          "Identify why the task was missed. If it is still important, reschedule it into a realistic time slot rather than carrying it forward without a plan.",
+        type: "warning",
+      });
+    }
+
+    // 3. URGENT TASKS
+
+    if (urgentTasks.length > 0) {
+      const urgentTask = urgentTasks[0];
+
+      suggestions.push({
+        id: "urgent-focus",
+        title: "Protect your most important commitment",
+        message:
+          `"${urgentTask.title}" is marked urgent and is still pending.`,
+        strategy:
+          "Give this task your attention before lower-priority activities. Reduce distractions and avoid starting another task until you have made meaningful progress.",
         type: "priority",
       });
     }
 
-    if (completedCount > 0) {
+    // 4. HIGH PRIORITY TASKS
+
+    else if (highTasks.length > 0) {
+      const highTask = highTasks[0];
+
       suggestions.push({
-        id: "success",
-        title: "You're making progress!",
+        id: "high-priority",
+        title: "Move an important task forward",
         message:
-          `You've already completed ${completedCount} task(s) today. Keep this momentum going and take your next task one step at a time.`,
-        type: "success",
+          `"${highTask.title}" is your highest-priority pending task.`,
+        strategy:
+          "Start with this task while your attention is fresh. Break it into smaller steps if it feels difficult to complete.",
+        type: "priority",
       });
     }
 
-    if (pendingCount > 0) {
+    // 5. NEXT BEST ACTION
+
+    if (nextTask && suggestions.length < 3) {
+      const taskTime = nextTask.start_time
+        ? formatTime(nextTask.start_time)
+        : "an available time slot";
+
+      const strategy =
+        nextTask.priority === "urgent"
+          ? "Give it uninterrupted attention and finish the essential part first."
+          : nextTask.priority === "high"
+          ? "Work on the most important part first and avoid switching between activities."
+          : "Set a small completion target and work steadily until it is finished.";
+
       suggestions.push({
-        id: "progress",
-        title: "A little focus goes a long way",
+        id: "next-best-action",
+        title: "Your next best action",
         message:
-          `You still have ${pendingCount} pending task(s). Avoid multitasking and focus on finishing one task before moving to the next.`,
+          `Focus next on "${nextTask.title}". Its scheduled start time is ${taskTime}.`,
+        strategy,
         type: "progress",
       });
     }
 
-    if (failedCount > 0) {
+    // 6. SCHEDULE GAP DETECTION
+
+    const scheduledPending = pendingTasks
+      .filter(
+        task =>
+          task.start_time &&
+          task.end_time &&
+          timeToMinutes(task.start_time) !== null &&
+          timeToMinutes(task.end_time) !== null
+      )
+      .sort((a, b) => {
+        return (
+          (timeToMinutes(a.start_time) ?? 0) -
+          (timeToMinutes(b.start_time) ?? 0)
+        );
+      });
+
+    let largestGap = 0;
+    let gapAfterTask: LocalTask | null = null;
+    let gapBeforeTask: LocalTask | null = null;
+
+    for (let i = 0; i < scheduledPending.length - 1; i++) {
+      const current = scheduledPending[i];
+      const next = scheduledPending[i + 1];
+
+      const currentEnd = timeToMinutes(current.end_time);
+      const nextStart = timeToMinutes(next.start_time);
+
+      if (
+        currentEnd !== null &&
+        nextStart !== null
+      ) {
+        const gap = nextStart - currentEnd;
+
+        if (gap >= 60 && gap > largestGap) {
+          largestGap = gap;
+          gapAfterTask = current;
+          gapBeforeTask = next;
+        }
+      }
+    }
+
+    if (
+      largestGap >= 60 &&
+      gapAfterTask &&
+      gapBeforeTask &&
+      suggestions.length < 3
+    ) {
       suggestions.push({
-        id: "failed",
-        title: "Review tasks that need attention",
+        id: "schedule-gap",
+        title: "Use your available time wisely",
         message:
-          `You have ${failedCount} failed task(s). Take a moment to review them and decide whether to reschedule or retry.`,
+          `There is a ${Math.floor(largestGap / 60)} hour(s) and ${largestGap % 60} minute(s) gap between "${gapAfterTask.title}" and "${gapBeforeTask.title}".`,
+        strategy:
+          "Use this gap for a short break, preparation, or a small supporting activity. Avoid filling every free minute with additional work.",
         type: "tip",
       });
     }
 
+    // 7. HEAVY WORKLOAD
+
     if (
-      tasks.length > 0 &&
-      completedCount === tasks.length
+      pendingTasks.length >= 5 &&
+      suggestions.length < 3
     ) {
-      suggestions.unshift({
-        id: "all-completed",
-        title: "Excellent work! You're all done!",
+      suggestions.push({
+        id: "heavy-workload",
+        title: "Manage your workload carefully",
         message:
-          "You've completed every task scheduled for today. Take a well-deserved break and celebrate your progress!",
+          `You have ${pendingTasks.length} pending tasks today. Trying to handle everything at once can reduce your focus.`,
+        strategy:
+          "Divide your remaining work into three groups: urgent, important, and optional. Complete the urgent work first and move nonessential tasks if necessary.",
+        type: "warning",
+      });
+    }
+
+    // 8. COMPLETION MOMENTUM
+
+    if (
+      completedCount > 0 &&
+      pendingCount > 0 &&
+      suggestions.length < 3
+    ) {
+      suggestions.push({
+        id: "momentum",
+        title: "Build on your progress",
+        message:
+          `You have completed ${completedCount} of ${tasks.length} tasks (${completionPercentage}%).`,
+        strategy:
+          "Take a short reset, then move directly to your next planned activity. Consistent progress is more valuable than rushing through every task.",
         type: "success",
       });
     }
 
+    // 9. BALANCED DAY
+
     if (suggestions.length === 0) {
       suggestions.push({
-        id: "steady",
-        title: "Stay consistent",
+        id: "balanced-day",
+        title: "Maintain your daily rhythm",
         message:
-          "Your tasks are on track. Keep following your schedule and maintain your focus throughout the day.",
+          "Your schedule has no immediate high-priority warning. This is a good opportunity to maintain a steady pace.",
+        strategy:
+          "Follow your planned timeline, complete one activity at a time, and leave enough space for breaks.",
         type: "tip",
       });
     }
@@ -549,10 +785,9 @@ export default function TodayTasksScreen() {
     return suggestions.slice(0, 3);
   }, [
     tasks,
-    priorityTasks,
     completedCount,
     pendingCount,
-    failedCount,
+    completionPercentage,
   ]);
 
   // ==========================================
@@ -574,6 +809,7 @@ export default function TodayTasksScreen() {
             />
           }
         >
+
           {/* HEADER */}
 
           <View style={styles.header}>
@@ -660,7 +896,8 @@ export default function TodayTasksScreen() {
             </View>
           ) : (
             <>
-              {/* DAILY PROGRESS DROPDOWN */}
+
+              {/* DAILY PROGRESS */}
 
               <Pressable
                 style={styles.dropdownHeader}
@@ -757,7 +994,7 @@ export default function TodayTasksScreen() {
                 </View>
               )}
 
-              {/* AI SUGGESTIONS - AUTOMATIC MESSAGES */}
+              {/* KRY AI DAILY SUGGESTIONS */}
 
               <View style={styles.suggestionsSection}>
                 <View style={styles.suggestionsHeading}>
@@ -772,7 +1009,7 @@ export default function TodayTasksScreen() {
                       </Text>
 
                       <Text style={styles.suggestionsSubtitle}>
-                        AI insights based on your daily tasks
+                        Personalized insights from today's tasks
                       </Text>
                     </View>
                   </View>
@@ -786,24 +1023,27 @@ export default function TodayTasksScreen() {
                   </View>
                 </View>
 
-                {aiSuggestions.map((suggestion, index) => {
+                {aiSuggestions.map(suggestion => {
                   const isSuccess =
                     suggestion.type === "success";
 
                   const isPriority =
                     suggestion.type === "priority";
 
+                  const isWarning =
+                    suggestion.type === "warning";
+
                   const Icon = isSuccess
                     ? CheckCircle2
                     : isPriority
                     ? Flag
-                    : index === 0
-                    ? Sparkles
+                    : isWarning
+                    ? TrendingUp
                     : Lightbulb;
 
                   const iconColor = isSuccess
                     ? COLORS.green
-                    : isPriority
+                    : isPriority || isWarning
                     ? COLORS.red
                     : COLORS.white;
 
@@ -836,7 +1076,9 @@ export default function TodayTasksScreen() {
                                 ? "POSITIVE"
                                 : isPriority
                                 ? "PRIORITY"
-                                : "AI TIP"}
+                                : isWarning
+                                ? "ATTENTION"
+                                : "AI INSIGHT"}
                             </Text>
                           </View>
 
@@ -846,9 +1088,28 @@ export default function TodayTasksScreen() {
                         </View>
                       </View>
 
+                      {/* UNIQUE DAILY STRATEGY */}
+
+                      <View style={styles.strategyContainer}>
+                        <View style={styles.strategyHeading}>
+                          <Target
+                            size={13}
+                            color={COLORS.red}
+                          />
+
+                          <Text style={styles.strategyLabel}>
+                            YOUR STRATEGY
+                          </Text>
+                        </View>
+
+                        <Text style={styles.strategyText}>
+                          {suggestion.strategy}
+                        </Text>
+                      </View>
+
                       <View style={styles.aiMessageFooter}>
                         <Sparkles
-                          size={10}
+                          size={11}
                           color={COLORS.red}
                         />
 
@@ -933,15 +1194,11 @@ export default function TodayTasksScreen() {
                         key={task.id}
                         style={styles.timelineRow}
                       >
-                        {/* TIME */}
-
                         <View style={styles.timeColumn}>
                           <Text style={styles.startTime}>
                             {getStartTime(task)}
                           </Text>
                         </View>
-
-                        {/* TIMELINE */}
 
                         <View style={styles.timelineTrack}>
                           <View
@@ -962,8 +1219,6 @@ export default function TodayTasksScreen() {
                             <View style={styles.timelineLine} />
                           )}
                         </View>
-
-                        {/* TASK CARD */}
 
                         <View
                           style={[
@@ -1146,8 +1401,6 @@ const styles = StyleSheet.create({
     paddingBottom: 35,
   },
 
-  // HEADER
-
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -1242,7 +1495,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12,
+    marginBottom: 14,
   },
 
   sectionTitle: {
@@ -1268,21 +1521,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    marginBottom: 13,
+    paddingHorizontal: 13,
+    paddingVertical: 14,
+    marginBottom: 20,
   },
 
   dropdownHeaderLeft: {
     flexDirection: "row",
     alignItems: "center",
     flex: 1,
-    gap: 10,
+    gap: 11,
   },
 
   dropdownIcon: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     borderRadius: 10,
     backgroundColor: COLORS.redSoft,
     alignItems: "center",
@@ -1291,14 +1544,14 @@ const styles = StyleSheet.create({
 
   dropdownSubtitle: {
     color: COLORS.muted,
-    fontSize: 8,
-    marginTop: 4,
+    fontSize: 9,
+    marginTop: 5,
   },
 
   dropdownRight: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
   },
 
   dropdownCount: {
@@ -1308,27 +1561,28 @@ const styles = StyleSheet.create({
   },
 
   dropdownContent: {
-    marginTop: -2,
-    marginBottom: 12,
+    marginTop: 0,
+    marginBottom: 21,
+    paddingTop: 3,
   },
 
   // STATS
 
   miniStatsContainer: {
     flexDirection: "row",
-    gap: 10,
-    marginBottom: 10,
+    gap: 12,
+    marginBottom: 5,
   },
 
   miniStatCard: {
     flex: 1,
-    minHeight: 91,
+    minHeight: 96,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: 13,
-    paddingHorizontal: 10,
-    paddingVertical: 11,
+    paddingHorizontal: 11,
+    paddingVertical: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1349,13 +1603,13 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontSize: 22,
     fontWeight: "900",
-    marginTop: 4,
+    marginTop: 5,
   },
 
   miniStatSubtext: {
     color: COLORS.subtle,
     fontSize: 8,
-    marginTop: 3,
+    marginTop: 4,
   },
 
   circleCenter: {
@@ -1376,28 +1630,28 @@ const styles = StyleSheet.create({
   // AI SUGGESTIONS
 
   suggestionsSection: {
-    marginTop: 5,
-    marginBottom: 10,
+    marginTop: 13,
+    marginBottom: 23,
   },
 
   suggestionsHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12,
+    marginBottom: 18,
   },
 
   suggestionsHeadingLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 11,
     flex: 1,
   },
 
   aiHeadingIcon: {
-    width: 35,
-    height: 35,
-    borderRadius: 10,
+    width: 37,
+    height: 37,
+    borderRadius: 11,
     backgroundColor: COLORS.redSoft,
     alignItems: "center",
     justifyContent: "center",
@@ -1405,17 +1659,17 @@ const styles = StyleSheet.create({
 
   suggestionsSubtitle: {
     color: COLORS.muted,
-    fontSize: 8,
-    marginTop: 4,
+    fontSize: 9,
+    marginTop: 5,
   },
 
   aiBadge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 6,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 7,
     backgroundColor: COLORS.redSoft,
     borderWidth: 1,
     borderColor: "#57282D",
@@ -1430,9 +1684,9 @@ const styles = StyleSheet.create({
 
   aiSuggestionCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 9,
+    borderRadius: 14,
+    padding: 15,
+    marginBottom: 15,
     borderWidth: 1,
     borderColor: COLORS.border,
     overflow: "hidden",
@@ -1441,13 +1695,13 @@ const styles = StyleSheet.create({
   aiSuggestionTop: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 10,
+    gap: 12,
   },
 
   suggestionIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
     backgroundColor: COLORS.redSoft,
     justifyContent: "center",
     alignItems: "center",
@@ -1464,16 +1718,17 @@ const styles = StyleSheet.create({
   aiMessageLabelRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    alignItems: "flex-start",
     flexWrap: "wrap",
-    gap: 5,
+    gap: 7,
   },
 
   suggestionTitle: {
     color: COLORS.white,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "800",
     flex: 1,
+    lineHeight: 18,
   },
 
   aiMessageLabel: {
@@ -1481,23 +1736,57 @@ const styles = StyleSheet.create({
     fontSize: 7,
     fontWeight: "900",
     letterSpacing: 0.6,
+    marginTop: 3,
   },
 
   suggestionDescription: {
     color: COLORS.muted,
-    fontSize: 9,
-    lineHeight: 15,
-    marginTop: 5,
+    fontSize: 10,
+    lineHeight: 18,
+    marginTop: 9,
+  },
+
+  // DAILY STRATEGY
+
+  strategyContainer: {
+    backgroundColor: "#242424",
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 13,
+    marginTop: 16,
+    borderLeftWidth: 2,
+    borderLeftColor: COLORS.red,
+  },
+
+  strategyHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginBottom: 9,
+  },
+
+  strategyLabel: {
+    color: COLORS.red,
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 1,
+  },
+
+  strategyText: {
+    color: COLORS.white,
+    fontSize: 10,
+    lineHeight: 18,
+    fontWeight: "600",
   },
 
   aiMessageFooter: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 6,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    paddingTop: 8,
-    marginTop: 10,
+    paddingTop: 11,
+    marginTop: 14,
   },
 
   aiMessageFooterText: {
@@ -1512,20 +1801,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 17,
-    marginTop: 9,
+    marginBottom: 19,
+    marginTop: 4,
   },
 
   timelineSubtitle: {
     color: COLORS.muted,
     fontSize: 9,
-    marginTop: 4,
-    lineHeight: 14,
+    marginTop: 5,
+    lineHeight: 15,
   },
 
   timelineIcon: {
-    width: 33,
-    height: 33,
+    width: 35,
+    height: 35,
     borderRadius: 10,
     backgroundColor: COLORS.redSoft,
     alignItems: "center",
@@ -1533,7 +1822,7 @@ const styles = StyleSheet.create({
   },
 
   timelineContainer: {
-    paddingTop: 2,
+    paddingTop: 3,
     marginBottom: 25,
   },
 
@@ -1583,7 +1872,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#393030",
   },
 
-  // WHITE TASK CARDS
+  // TASK CARDS
 
   taskContent: {
     flex: 1,

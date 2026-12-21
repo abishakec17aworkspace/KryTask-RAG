@@ -1,5 +1,6 @@
 
 import React, {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -16,9 +17,13 @@ import {
   useWindowDimensions,
   Animated,
   Easing,
+  ActivityIndicator,
 } from "react-native";
 
 import { useRouter } from "expo-router";
+
+import { getDatabase } from "@/database/localDatabase";
+import { restoreTasksFromServer } from "@/services/syncService";
 
 import {
   Sparkles,
@@ -29,6 +34,8 @@ import {
   CalendarCheck,
   CheckCircle2,
   MessageCircle,
+  AlertCircle,
+  Target,
 } from "lucide-react-native";
 
 // --------------------------------------------------
@@ -36,94 +43,39 @@ import {
 // --------------------------------------------------
 
 const COLORS = {
-  red: "#f04452",
+  red: "#F04452",
   redDark: "#D93645",
   white: "#FFFFFF",
   background: "#111113",
-  card: "#1B1B1F",
-  cardInner: "#222226",
-  border: "rgba(255,255,255,0.09)",
+  card: "#1C1C20",
+  border: "rgba(255,255,255,0.08)",
   muted: "#A1A1AA",
   darkMuted: "#686870",
+  blue: "#60A5FA",
+  green: "#4ADE80",
+  orange: "#FBBF24",
 };
-
-// --------------------------------------------------
-// QUICK BALL SETTINGS
-// --------------------------------------------------
 
 const BUTTON_SIZE = 46;
 const EDGE = 8;
 const VISIBLE_PART = 18;
 
 // --------------------------------------------------
-// TASK TYPE
+// TYPES
 // --------------------------------------------------
 
 type Task = {
   id: string;
+  user_id: string;
   title: string;
-  description: string;
-  date: string;
-  startTime: string;
-  endTime: string;
-  priority: "Low" | "Medium" | "High" | "Urgent";
-  completed: boolean;
+  description: string | null;
+  task_date: string;
+  start_time: string;
+  end_time: string;
+  priority: string;
+  status: string;
+  is_deleted: number;
 };
-
-// --------------------------------------------------
-// DATE HELPER
-// --------------------------------------------------
-
-const getLocalDate = () => {
-  const date = new Date();
-
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-};
-
-// --------------------------------------------------
-// SAMPLE TASK DATA
-// --------------------------------------------------
-
-const demoTasks: Task[] = [
-  {
-    id: "1",
-    title: "Complete API Integration",
-    description: "Finish connecting the frontend with backend APIs.",
-    date: getLocalDate(),
-    startTime: "10:00",
-    endTime: "12:00",
-    priority: "Urgent",
-    completed: false,
-  },
-  {
-    id: "2",
-    title: "Work on Dashboard UI",
-    description: "Improve the dashboard layout and responsiveness.",
-    date: getLocalDate(),
-    startTime: "14:00",
-    endTime: "15:30",
-    priority: "High",
-    completed: false,
-  },
-  {
-    id: "3",
-    title: "Review Project Progress",
-    description: "Review completed work and plan the next steps.",
-    date: getLocalDate(),
-    startTime: "17:00",
-    endTime: "18:00",
-    priority: "Medium",
-    completed: false,
-  },
-];
-
-// --------------------------------------------------
-// SUGGESTION TYPE
-// --------------------------------------------------
 
 type Suggestion = {
   id: string;
@@ -136,20 +88,54 @@ type Suggestion = {
 };
 
 // --------------------------------------------------
-// TIME HELPERS
+// DATE AND TIME HELPERS
 // --------------------------------------------------
 
+const getLocalDate = () => {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+};
+
+const getTomorrowDate = () => {
+  const date = new Date(`${getLocalDate()}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+};
+
 const getTimeInMinutes = (time: string) => {
+  if (!time) return 0;
+
   const [hours, minutes] = time.split(":").map(Number);
-  return hours * 60 + minutes;
+
+  return (hours || 0) * 60 + (minutes || 0);
 };
 
 const getCurrentTimeInMinutes = () => {
-  const now = new Date();
-  return now.getHours() * 60 + now.getMinutes();
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+
+  const hours = Number(
+    parts.find((part) => part.type === "hour")?.value ?? 0
+  );
+
+  const minutes = Number(
+    parts.find((part) => part.type === "minute")?.value ?? 0
+  );
+
+  return hours * 60 + minutes;
 };
 
 const formatTime = (time: string) => {
+  if (!time) return "Time not set";
+
   const [hours, minutes] = time.split(":").map(Number);
 
   const suffix = hours >= 12 ? "PM" : "AM";
@@ -158,138 +144,294 @@ const formatTime = (time: string) => {
   return `${formattedHours}:${String(minutes).padStart(2, "0")} ${suffix}`;
 };
 
+const formatTaskDate = (dateString: string) => {
+  if (dateString === getLocalDate()) return "Today";
+  if (dateString === getTomorrowDate()) return "Tomorrow";
+
+  const date = new Date(`${dateString}T00:00:00Z`);
+
+  return date.toLocaleDateString("en-IN", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+  });
+};
+
 // --------------------------------------------------
-// GENERATE DAILY SUGGESTIONS
+// PRIORITY HELPERS
 // --------------------------------------------------
 
-const generateSuggestions = (allTasks: Task[]): Suggestion[] => {
+const normalizePriority = (priority: string) => {
+  const value = priority?.toLowerCase() || "medium";
+
+  if (value === "urgent") return "Urgent";
+  if (value === "high") return "High";
+  if (value === "low") return "Low";
+
+  return "Medium";
+};
+
+const getPriorityValue = (priority: string) => {
+  const values: Record<string, number> = {
+    urgent: 4,
+    high: 3,
+    medium: 2,
+    low: 1,
+  };
+
+  return values[priority?.toLowerCase()] || 2;
+};
+
+const isTaskCompleted = (task: Task) => {
+  return task.status?.toLowerCase() === "completed";
+};
+
+// --------------------------------------------------
+// FETCH TASKS FROM SQLITE
+// Tasks are used internally only.
+// They are NOT displayed in the popup.
+// --------------------------------------------------
+
+const fetchUpcomingTasks = async (
+  userId: string
+): Promise<Task[]> => {
+  if (!userId) return [];
+
+  const db = await getDatabase();
+  const today = getLocalDate();
+
+  return db.getAllAsync<Task>(
+    `
+    SELECT
+      id,
+      user_id,
+      title,
+      description,
+      task_date,
+      start_time,
+      end_time,
+      priority,
+      status,
+      is_deleted
+    FROM tasks
+    WHERE user_id = ?
+      AND COALESCE(is_deleted, 0) = 0
+      AND COALESCE(LOWER(status), 'pending') != 'completed'
+      AND task_date >= ?
+    ORDER BY task_date ASC, start_time ASC
+    LIMIT 100
+    `,
+    [userId, today]
+  );
+};
+
+// --------------------------------------------------
+// GET NEXT TASKS FOR INTERNAL ANALYSIS
+// --------------------------------------------------
+
+const getNextTasks = (tasks: Task[]) => {
+  const today = getLocalDate();
+
+  return [...tasks]
+    .filter((task) => {
+      return (
+        !isTaskCompleted(task) &&
+        task.task_date >= today
+      );
+    })
+    .sort((a, b) => {
+      const dateCompare = a.task_date.localeCompare(b.task_date);
+
+      if (dateCompare !== 0) return dateCompare;
+
+      return (
+        getTimeInMinutes(a.start_time) -
+        getTimeInMinutes(b.start_time)
+      );
+    })
+    .slice(0, 3);
+};
+
+// --------------------------------------------------
+// GENERATE AI SUGGESTIONS
+// --------------------------------------------------
+
+const generateSuggestions = (
+  nextTasks: Task[],
+  allTasks: Task[]
+): Suggestion[] => {
+  const suggestions: Suggestion[] = [];
+
   const today = getLocalDate();
   const currentTime = getCurrentTimeInMinutes();
 
   const todayTasks = allTasks.filter(
-    (task) => task.date === today
+    (task) => task.task_date === today
   );
 
-  const pendingTasks = todayTasks.filter(
-    (task) => !task.completed
+  const completedTasks = todayTasks.filter(isTaskCompleted);
+
+  const pendingToday = todayTasks.filter(
+    (task) => !isTaskCompleted(task)
   );
 
-  const completedTasks = todayTasks.filter(
-    (task) => task.completed
-  );
+  // 1. PRIORITY INSIGHT
 
-  const suggestions: Suggestion[] = [];
-
-  const priorityOrder = {
-    Urgent: 4,
-    High: 3,
-    Medium: 2,
-    Low: 1,
-  };
-
-  // 1. PRIORITY SUGGESTION
-
-  const priorityTask = [...pendingTasks].sort(
+  const highestPriorityTask = [...nextTasks].sort(
     (a, b) =>
-      priorityOrder[b.priority] - priorityOrder[a.priority]
+      getPriorityValue(b.priority) -
+      getPriorityValue(a.priority)
   )[0];
 
-  if (priorityTask) {
+  if (highestPriorityTask) {
+    const priority = normalizePriority(
+      highestPriorityTask.priority
+    );
+
     suggestions.push({
       id: "priority",
-      title: "Focus on your top priority",
-      message: `Your ${priorityTask.priority.toLowerCase()} priority task "${priorityTask.title}" should be your main focus today.`,
-      category: "PRIORITY",
-      time: formatTime(priorityTask.startTime),
+      title: "Focus on what matters most",
+      message:
+        priority === "Urgent"
+          ? `"${highestPriorityTask.title}" is marked urgent. Give it your attention first and minimise distractions until you make progress.`
+          : priority === "High"
+          ? `"${highestPriorityTask.title}" has high priority. Try to finish this important work before moving on to less important activities.`
+          : `A good starting point is "${highestPriorityTask.title}". Focus on one activity at a time instead of dividing your attention.`,
+      category: "PRIORITY FOCUS",
+      time: formatTime(highestPriorityTask.start_time),
       icon: "priority",
       color: COLORS.red,
     });
   } else {
     suggestions.push({
       id: "priority",
-      title: "Your priorities are clear",
+      title: "Create your next priority",
       message:
-        "Review your upcoming tasks and decide what deserves your attention next.",
-      category: "PRIORITY",
+        "Your upcoming schedule is clear. Use this time to identify one meaningful goal and decide what deserves your attention next.",
+      category: "PRIORITY FOCUS",
       icon: "priority",
-      color: "#A1A1AA",
+      color: COLORS.red,
     });
   }
 
-  // 2. UPCOMING TASK SUGGESTION
+  // 2. TIME MANAGEMENT INSIGHT
 
-  const upcomingTask = [...pendingTasks]
-    .filter(
-      (task) =>
-        getTimeInMinutes(task.startTime) > currentTime
-    )
-    .sort(
-      (a, b) =>
-        getTimeInMinutes(a.startTime) -
-        getTimeInMinutes(b.startTime)
-    )[0];
+  const upcomingTask = nextTasks.find((task) => {
+    return (
+      task.task_date > today ||
+      getTimeInMinutes(task.start_time) > currentTime
+    );
+  });
 
   if (upcomingTask) {
     suggestions.push({
       id: "upcoming",
-      title: "Prepare for your next task",
-      message: `"${upcomingTask.title}" is scheduled for ${formatTime(upcomingTask.startTime)}. Try to finish your current work before then.`,
-      category: "UPCOMING",
-      time: formatTime(upcomingTask.startTime),
+      title: "Prepare before you begin",
+      message:
+        `"${upcomingTask.title}" is coming up ${formatTaskDate(
+          upcomingTask.task_date
+        ).toLowerCase()} at ${formatTime(
+          upcomingTask.start_time
+        )}. Prepare your materials and give yourself enough time to get started.`,
+      category: "TIME MANAGEMENT",
+      time: formatTime(upcomingTask.start_time),
       icon: "time",
-      color: "#60A5FA",
+      color: COLORS.blue,
     });
-  } else if (pendingTasks.length > 0) {
+  } else if (nextTasks.length > 0) {
     suggestions.push({
       id: "upcoming",
-      title: "Keep your momentum going",
+      title: "Review your schedule",
       message:
-        "Your scheduled task times have passed. Review your remaining tasks and adjust your plan.",
-      category: "SCHEDULE",
+        "Some scheduled task times may have passed. Review your remaining work and adjust your timing so your day stays manageable.",
+      category: "TIME MANAGEMENT",
       icon: "time",
-      color: "#60A5FA",
+      color: COLORS.blue,
     });
   } else {
     suggestions.push({
       id: "upcoming",
-      title: "No upcoming tasks",
-      message: "You have no pending scheduled tasks for today.",
-      category: "SCHEDULE",
+      title: "Make room to recharge",
+      message:
+        "There are no upcoming pending tasks. Take a short break or use this open time to plan something valuable for later.",
+      category: "TIME MANAGEMENT",
       icon: "time",
-      color: "#60A5FA",
+      color: COLORS.blue,
     });
   }
 
-  // 3. DAILY PROGRESS SUGGESTION
+  // 3. SCHEDULE AND BALANCE INSIGHT
 
-  if (todayTasks.length === 0) {
+  if (nextTasks.length >= 2) {
+    const firstTask = nextTasks[0];
+    const secondTask = nextTasks[1];
+
+    if (firstTask.task_date === secondTask.task_date) {
+      const gap =
+        getTimeInMinutes(secondTask.start_time) -
+        getTimeInMinutes(firstTask.end_time);
+
+      if (gap >= 0 && gap <= 30) {
+        suggestions.push({
+          id: "schedule",
+          title: "Give yourself transition time",
+          message:
+            `"${firstTask.title}" and "${secondTask.title}" are scheduled close together, with only ${gap} minutes between them. Prepare in advance so you can move smoothly between activities.`,
+          category: "SMART PLANNING",
+          icon: "calendar",
+          color: COLORS.orange,
+        });
+      } else {
+        suggestions.push({
+          id: "schedule",
+          title: "Balance work and breaks",
+          message:
+            `After "${firstTask.title}", give yourself a little breathing room before "${secondTask.title}". A short break can help you return with better focus.`,
+          category: "SMART PLANNING",
+          icon: "calendar",
+          color: COLORS.orange,
+        });
+      }
+    } else {
+      suggestions.push({
+        id: "schedule",
+        title: "Stay one step ahead",
+        message:
+          `Your next activity after "${firstTask.title}" is "${secondTask.title}". Review what is coming next so you can finish your current work without rushing.`,
+        category: "SMART PLANNING",
+        icon: "calendar",
+        color: COLORS.orange,
+      });
+    }
+  } else if (nextTasks.length === 1) {
     suggestions.push({
-      id: "progress",
-      title: "Plan your day",
+      id: "schedule",
+      title: "Protect your focus time",
       message:
-        "You don't have any tasks scheduled for today. Consider planning your next priorities.",
-      category: "DAILY PLAN",
+        `"${nextTasks[0].title}" is your next scheduled activity. Avoid filling the time before it with too many extra commitments.`,
+      category: "SMART PLANNING",
       icon: "calendar",
-      color: "#A1A1AA",
+      color: COLORS.orange,
     });
-  } else if (pendingTasks.length === 0) {
+  } else if (todayTasks.length > 0 && pendingToday.length === 0) {
     suggestions.push({
-      id: "progress",
-      title: "Amazing work today!",
+      id: "schedule",
+      title: "Celebrate your progress",
       message:
-        "You've completed all your tasks scheduled for today. Take a well-deserved break.",
-      category: "COMPLETED",
+        `You've completed all ${completedTasks.length} tasks scheduled for today. Take a moment to recognise your progress and recharge.`,
+      category: "DAILY PROGRESS",
       icon: "completed",
-      color: "#4ADE80",
+      color: COLORS.green,
     });
   } else {
     suggestions.push({
-      id: "progress",
-      title: "Keep making progress",
-      message: `You've completed ${completedTasks.length} of ${todayTasks.length} tasks today. Keep going and finish the remaining ${pendingTasks.length}.`,
-      category: "PROGRESS",
-      icon: "completed",
-      color: "#4ADE80",
+      id: "schedule",
+      title: "Build a simple plan",
+      message:
+        "A little planning can make tomorrow easier. Identify your most important activity and give it a realistic place in your schedule.",
+      category: "SMART PLANNING",
+      icon: "calendar",
+      color: COLORS.orange,
     });
   }
 
@@ -297,7 +439,7 @@ const generateSuggestions = (allTasks: Task[]): Suggestion[] => {
 };
 
 // --------------------------------------------------
-// ICON HELPER
+// SUGGESTION ICON
 // --------------------------------------------------
 
 const SuggestionIcon = ({
@@ -309,16 +451,16 @@ const SuggestionIcon = ({
 }) => {
   switch (type) {
     case "priority":
-      return <Flag size={16} color={color} />;
+      return <Flag size={19} color={color} />;
 
     case "time":
-      return <Clock3 size={16} color={color} />;
+      return <Clock3 size={19} color={color} />;
 
     case "calendar":
-      return <CalendarCheck size={16} color={color} />;
+      return <CalendarCheck size={19} color={color} />;
 
     case "completed":
-      return <CheckCircle2 size={16} color={color} />;
+      return <CheckCircle2 size={19} color={color} />;
   }
 };
 
@@ -326,7 +468,13 @@ const SuggestionIcon = ({
 // MAIN COMPONENT
 // --------------------------------------------------
 
-export default function FloatingAISuggestions() {
+type FloatingAISuggestionsProps = {
+  userId: string;
+};
+
+export default function FloatingAISuggestions({
+  userId,
+}: FloatingAISuggestionsProps) {
   const router = useRouter();
 
   const {
@@ -334,35 +482,32 @@ export default function FloatingAISuggestions() {
     height: screenHeight,
   } = useWindowDimensions();
 
-  const BOX_WIDTH = Math.min(350, screenWidth - 20);
+  const BOX_WIDTH = Math.min(370, screenWidth - 20);
 
   const [visible, setVisible] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
   const [docked, setDocked] = useState(true);
 
-  // INITIAL POSITION: RIGHT SIDE
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   const [position, setPosition] = useState({
     x: screenWidth - VISIBLE_PART,
-    y: Math.max(
-      EDGE,
-      screenHeight - BUTTON_SIZE - 150
-    ),
+    y: Math.max(EDGE, screenHeight - BUTTON_SIZE - 150),
   });
 
   const positionRef = useRef(position);
-
   positionRef.current = position;
 
-  const dragStart = useRef({
-    x: 0,
-    y: 0,
-  });
-
+  const dragStart = useRef({ x: 0, y: 0 });
   const wasDragged = useRef(false);
   const closingRef = useRef(false);
+  const loadingRef = useRef(false);
 
-  // POPUP ANIMATION
+  // ------------------------------------------------
+  // ANIMATION
+  // ------------------------------------------------
 
   const popupOpacity = useRef(
     new Animated.Value(0)
@@ -372,16 +517,70 @@ export default function FloatingAISuggestions() {
     new Animated.Value(0.94)
   ).current;
 
-  // SUGGESTIONS
+  // ------------------------------------------------
+  // LOAD TASKS
+  // ------------------------------------------------
 
-  const suggestions = useMemo(
-    () => generateSuggestions(demoTasks),
-    []
+  const loadTasks = useCallback(async () => {
+    if (!userId) {
+      setTasks([]);
+      setLoadError("User information is unavailable.");
+      return;
+    }
+
+    if (loadingRef.current) return;
+
+    loadingRef.current = true;
+
+    try {
+      setLoading(true);
+      setLoadError("");
+
+      try {
+        await restoreTasksFromServer(userId);
+      } catch (syncError) {
+        console.error(
+          "FLOATING AI RESTORE ERROR:",
+          syncError
+        );
+      }
+
+      const result = await fetchUpcomingTasks(userId);
+
+      setTasks(result);
+    } catch (error) {
+      console.error("FLOATING AI LOAD ERROR:", error);
+
+      setLoadError(
+        "Unable to load your suggestions. Please try again."
+      );
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    loadTasks();
+  }, [loadTasks]);
+
+  // ------------------------------------------------
+  // GENERATE SUGGESTIONS
+  // ------------------------------------------------
+
+  const nextTasks = useMemo(
+    () => getNextTasks(tasks),
+    [tasks]
   );
 
-  // --------------------------------------------------
-  // POPUP OPEN ANIMATION
-  // --------------------------------------------------
+  const suggestions = useMemo(
+    () => generateSuggestions(nextTasks, tasks),
+    [nextTasks, tasks]
+  );
+
+  // ------------------------------------------------
+  // OPEN ANIMATION
+  // ------------------------------------------------
 
   useEffect(() => {
     if (!popupMounted) return;
@@ -408,69 +607,50 @@ export default function FloatingAISuggestions() {
     ]).start();
   }, [popupMounted, popupOpacity, popupScale]);
 
-  // --------------------------------------------------
-  // CLAMP POSITION
-  // --------------------------------------------------
+  // ------------------------------------------------
+  // POSITION HELPERS
+  // ------------------------------------------------
 
-  const clampPosition = (x: number, y: number) => {
-    return {
-      x: Math.max(
-        -BUTTON_SIZE + VISIBLE_PART,
-        Math.min(x, screenWidth - VISIBLE_PART)
-      ),
-
-      y: Math.max(
-        EDGE,
-        Math.min(
-          y,
-          screenHeight - BUTTON_SIZE - EDGE
-        )
-      ),
-    };
-  };
-
-  // --------------------------------------------------
-  // DOCK TO NEAREST SCREEN EDGE
-  // --------------------------------------------------
+  const clampPosition = (x: number, y: number) => ({
+    x: Math.max(
+      -BUTTON_SIZE + VISIBLE_PART,
+      Math.min(x, screenWidth - VISIBLE_PART)
+    ),
+    y: Math.max(
+      EDGE,
+      Math.min(y, screenHeight - BUTTON_SIZE - EDGE)
+    ),
+  });
 
   const dockToNearestSide = (x: number, y: number) => {
-    const dockLeft =
-      x + BUTTON_SIZE / 2 < screenWidth / 2;
+    const dockLeft = x + BUTTON_SIZE / 2 < screenWidth / 2;
 
     const nextPosition = {
       x: dockLeft
         ? -BUTTON_SIZE + VISIBLE_PART
         : screenWidth - VISIBLE_PART,
-
       y: Math.max(
         EDGE,
-        Math.min(
-          y,
-          screenHeight - BUTTON_SIZE - EDGE
-        )
+        Math.min(y, screenHeight - BUTTON_SIZE - EDGE)
       ),
     };
 
     positionRef.current = nextPosition;
-
     setPosition(nextPosition);
     setDocked(true);
   };
 
-  // --------------------------------------------------
-  // OPEN SUGGESTIONS
-  // --------------------------------------------------
+  // ------------------------------------------------
+  // OPEN AND CLOSE
+  // ------------------------------------------------
 
   const openSuggestions = () => {
     if (visible || closingRef.current) return;
 
     setVisible(true);
     setPopupMounted(true);
+    loadTasks();
   };
-
-  // --------------------------------------------------
-  // CLOSE SUGGESTIONS
-  // --------------------------------------------------
 
   const closeSuggestions = () => {
     if (!popupMounted || closingRef.current) return;
@@ -488,7 +668,6 @@ export default function FloatingAISuggestions() {
       Animated.timing(popupScale, {
         toValue: 0.94,
         duration: 170,
-        easing: Easing.in(Easing.ease),
         useNativeDriver: true,
       }),
     ]).start(({ finished }) => {
@@ -506,15 +685,14 @@ export default function FloatingAISuggestions() {
     });
   };
 
-  // --------------------------------------------------
-  // PAN RESPONDER
-  // --------------------------------------------------
+  // ------------------------------------------------
+  // DRAGGING
+  // ------------------------------------------------
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-
         onStartShouldSetPanResponderCapture: () => false,
 
         onMoveShouldSetPanResponder: (_, gesture) =>
@@ -576,9 +754,9 @@ export default function FloatingAISuggestions() {
     [screenWidth, screenHeight]
   );
 
-  // --------------------------------------------------
+  // ------------------------------------------------
   // FLOATING BUTTON PRESS
-  // --------------------------------------------------
+  // ------------------------------------------------
 
   const handleFloatingPress = () => {
     if (wasDragged.current) {
@@ -586,45 +764,35 @@ export default function FloatingAISuggestions() {
       return;
     }
 
-    // IF POPUP IS OPEN: CLOSE IT
-
     if (visible) {
       closeSuggestions();
       return;
     }
 
-    // IF QUICK BALL IS DOCKED: REVEAL IT
-
     if (docked) {
-      const isLeft =
-        positionRef.current.x < 0;
+      const isLeft = positionRef.current.x < 0;
 
       const nextPosition = {
         ...positionRef.current,
-        x: isLeft
-          ? 0
-          : screenWidth - BUTTON_SIZE,
+        x: isLeft ? 0 : screenWidth - BUTTON_SIZE,
       };
 
       positionRef.current = nextPosition;
-
       setPosition(nextPosition);
       setDocked(false);
 
       return;
     }
 
-    // OPEN SUGGESTIONS
-
     openSuggestions();
   };
 
-  // --------------------------------------------------
+  // ------------------------------------------------
   // POPUP POSITION
-  // --------------------------------------------------
+  // ------------------------------------------------
 
   const popupHeight = Math.min(
-    470,
+    570,
     screenHeight - EDGE * 2
   );
 
@@ -636,14 +804,10 @@ export default function FloatingAISuggestions() {
     )
   );
 
-  const showAbove =
-    position.y > popupHeight + 30;
+  const showAbove = position.y > popupHeight + 30;
 
   const popupTop = showAbove
-    ? Math.max(
-        EDGE,
-        position.y - popupHeight - 15
-      )
+    ? Math.max(EDGE, position.y - popupHeight - 15)
     : Math.max(
         EDGE,
         Math.min(
@@ -652,26 +816,25 @@ export default function FloatingAISuggestions() {
         )
       );
 
-  // --------------------------------------------------
-  // OPEN AI CHAT
-  // --------------------------------------------------
+  // ------------------------------------------------
+  // OPEN CHAT
+  // ------------------------------------------------
 
   const openAIChat = () => {
     closeSuggestions();
-
     router.push("/(tabs)/ai-generation");
   };
 
-  // --------------------------------------------------
+  // ------------------------------------------------
   // RENDER
-  // --------------------------------------------------
+  // ------------------------------------------------
 
   return (
     <View
       style={styles.root}
       pointerEvents="box-none"
     >
-      {/* BACKGROUND OVERLAY */}
+      {/* OVERLAY */}
 
       {popupMounted && (
         <Pressable
@@ -680,7 +843,7 @@ export default function FloatingAISuggestions() {
         />
       )}
 
-      {/* AI SUGGESTIONS BOX */}
+      {/* AI SUGGESTIONS PANEL */}
 
       {popupMounted && (
         <Animated.View
@@ -702,18 +865,18 @@ export default function FloatingAISuggestions() {
             <View style={styles.headerLeft}>
               <View style={styles.headerIcon}>
                 <Sparkles
-                  size={18}
+                  size={20}
                   color={COLORS.red}
                 />
               </View>
 
               <View>
                 <Text style={styles.headerTitle}>
-                  AI Suggestions
+                  Kry AI Insights
                 </Text>
 
                 <Text style={styles.headerSubtitle}>
-                  Your daily productivity guide
+                  A little guidance for a better day
                 </Text>
               </View>
             </View>
@@ -724,105 +887,198 @@ export default function FloatingAISuggestions() {
               hitSlop={10}
             >
               <X
-                size={17}
+                size={18}
                 color={COLORS.muted}
               />
             </Pressable>
           </View>
 
-          {/* DATE */}
+          {/* DATE AND SECTION */}
 
-          <View style={styles.dateRow}>
-            <CalendarCheck
-              size={13}
-              color={COLORS.red}
-            />
+          <View style={styles.dateSection}>
+            <View style={styles.dateRow}>
+              <CalendarCheck
+                size={14}
+                color={COLORS.red}
+              />
 
-            <Text style={styles.dateText}>
-              {new Date().toLocaleDateString("en-IN", {
-                weekday: "long",
-                day: "numeric",
-                month: "short",
-              })}
-            </Text>
+              <Text style={styles.dateText}>
+                {new Date().toLocaleDateString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  weekday: "long",
+                  day: "numeric",
+                  month: "short",
+                })}
+              </Text>
+            </View>
 
-            <View style={styles.todayBadge}>
-              <Text style={styles.todayBadgeText}>
-                TODAY
+            <View style={styles.insightBadge}>
+              <Sparkles
+                size={10}
+                color={COLORS.red}
+              />
+
+              <Text style={styles.insightBadgeText}>
+                DAILY INSIGHTS
               </Text>
             </View>
           </View>
 
-          {/* SUGGESTIONS */}
+          {/* INTRODUCTION */}
+
+          <View style={styles.introSection}>
+            <View style={styles.introIcon}>
+              <Target
+                size={17}
+                color={COLORS.red}
+              />
+            </View>
+
+            <View style={styles.introContent}>
+              <Text style={styles.introTitle}>
+                Your productivity guide
+              </Text>
+
+              <Text style={styles.introText}>
+                Small adjustments can make your day more focused and productive.
+              </Text>
+            </View>
+          </View>
+
+          {/* SUGGESTIONS ONLY */}
 
           <ScrollView
             style={styles.suggestionScroll}
+            contentContainerStyle={styles.suggestionContent}
             showsVerticalScrollIndicator={false}
             nestedScrollEnabled
           >
-            {suggestions.map((item, index) => (
-              <View
-                key={item.id}
-                style={styles.suggestionCard}
-              >
-                <View style={styles.cardTop}>
-                  <View
-                    style={[
-                      styles.cardIcon,
-                      {
-                        backgroundColor: `${item.color}20`,
-                      },
-                    ]}
-                  >
-                    <SuggestionIcon
-                      type={item.icon}
-                      color={item.color}
-                    />
-                  </View>
+            {loading ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator
+                  size="small"
+                  color={COLORS.red}
+                />
 
-                  <View style={styles.cardHeading}>
-                    <Text style={styles.category}>
-                      {item.category}
-                    </Text>
+                <Text style={styles.loadingText}>
+                  Preparing your insights...
+                </Text>
+              </View>
+            ) : loadError ? (
+              <View style={styles.emptyCard}>
+                <AlertCircle
+                  size={23}
+                  color={COLORS.red}
+                />
 
-                    <Text style={styles.cardTitle}>
-                      {item.title}
-                    </Text>
-                  </View>
+                <Text style={styles.emptyTitle}>
+                  Insights unavailable
+                </Text>
 
-                  <Text style={styles.number}>
-                    0{index + 1}
+                <Text style={styles.emptyMessage}>
+                  {loadError}
+                </Text>
+
+                <Pressable
+                  onPress={loadTasks}
+                  style={styles.retryButton}
+                >
+                  <Text style={styles.retryText}>
+                    Try again
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <View style={styles.suggestionHeading}>
+                  <Text style={styles.sectionTitle}>
+                    Recommended for you
+                  </Text>
+
+                  <Text style={styles.sectionCount}>
+                    {suggestions.length} INSIGHTS
                   </Text>
                 </View>
 
-                <Text style={styles.cardMessage}>
-                  {item.message}
-                </Text>
+                {suggestions.map((item, index) => (
+                  <View
+                    key={item.id}
+                    style={styles.suggestionCard}
+                  >
+                    {/* CARD HEADER */}
 
-                {item.time && (
-                  <View style={styles.timeTag}>
-                    <Clock3
-                      size={11}
-                      color={COLORS.red}
-                    />
+                    <View style={styles.cardTop}>
+                      <View
+                        style={[
+                          styles.cardIcon,
+                          {
+                            backgroundColor: `${item.color}16`,
+                            borderColor: `${item.color}30`,
+                          },
+                        ]}
+                      >
+                        <SuggestionIcon
+                          type={item.icon}
+                          color={item.color}
+                        />
+                      </View>
 
-                    <Text style={styles.timeText}>
-                      {item.time}
+                      <View style={styles.cardHeading}>
+                        <Text
+                          style={[
+                            styles.category,
+                            { color: item.color },
+                          ]}
+                        >
+                          {item.category}
+                        </Text>
+
+                        <Text style={styles.cardTitle}>
+                          {item.title}
+                        </Text>
+                      </View>
+
+                      <Text style={styles.number}>
+                        0{index + 1}
+                      </Text>
+                    </View>
+
+                    {/* CARD MESSAGE */}
+
+                    <Text style={styles.cardMessage}>
+                      {item.message}
                     </Text>
+
+                    {/* OPTIONAL TIME */}
+
+                    {item.time && (
+                      <View style={styles.timeTag}>
+                        <Clock3
+                          size={12}
+                          color={COLORS.red}
+                        />
+
+                        <Text style={styles.timeText}>
+                          Suggested time: {item.time}
+                        </Text>
+                      </View>
+                    )}
+
+                    <View style={styles.cardBottomLine} />
                   </View>
-                )}
-              </View>
-            ))}
+                ))}
+              </>
+            )}
           </ScrollView>
 
-          {/* CHAT BUTTON */}
+          {/* ASK AI BUTTON */}
 
           <Pressable
             onPress={openAIChat}
             style={styles.chatButton}
           >
             <MessageCircle
-              size={16}
+              size={17}
               color={COLORS.white}
             />
 
@@ -831,7 +1087,7 @@ export default function FloatingAISuggestions() {
             </Text>
 
             <ArrowUpRight
-              size={15}
+              size={16}
               color={COLORS.white}
             />
           </Pressable>
@@ -840,7 +1096,7 @@ export default function FloatingAISuggestions() {
 
           <View style={styles.footer}>
             <Sparkles
-              size={10}
+              size={11}
               color={COLORS.red}
             />
 
@@ -849,7 +1105,7 @@ export default function FloatingAISuggestions() {
             </Text>
           </View>
 
-          {/* SPEECH POINTER */}
+          {/* POINTER */}
 
           <View
             style={[
@@ -874,7 +1130,7 @@ export default function FloatingAISuggestions() {
         </Animated.View>
       )}
 
-      {/* DRAGGABLE QUICK BALL */}
+      {/* DRAGGABLE AI BALL */}
 
       <View
         {...panResponder.panHandlers}
@@ -927,15 +1183,13 @@ const styles = StyleSheet.create({
     elevation: 20,
   },
 
-  // BACKGROUND OVERLAY
-
   backgroundOverlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.58)",
     zIndex: 1,
   },
 
-  // QUICK BALL WRAPPER
+  // FLOATING BALL
 
   dragWrapper: {
     position: "absolute",
@@ -944,8 +1198,6 @@ const styles = StyleSheet.create({
     zIndex: 1002,
     elevation: 20,
   },
-
-  // QUICK BALL
 
   floatingButton: {
     width: BUTTON_SIZE,
@@ -956,10 +1208,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     elevation: 10,
     shadowColor: COLORS.red,
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
+    shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 9,
     borderWidth: 1,
@@ -990,22 +1239,19 @@ const styles = StyleSheet.create({
     fontWeight: "900",
   },
 
-  // SUGGESTION BOX
+  // MAIN PANEL
 
   suggestionBox: {
     position: "absolute",
     backgroundColor: "#171719",
     borderWidth: 1,
-    borderColor: "rgba(240,68,82,0.35)",
-    borderRadius: 20,
-    padding: 18,
+    borderColor: "rgba(240,68,82,0.30)",
+    borderRadius: 22,
+    padding: 17,
     shadowColor: "#000000",
-    shadowOffset: {
-      width: 0,
-      height: 7,
-    },
-    shadowOpacity: 0.4,
-    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
     elevation: 15,
     zIndex: 1001,
   },
@@ -1016,42 +1262,42 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    marginBottom: 18,
   },
 
   headerLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 11,
   },
 
   headerIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     backgroundColor: "rgba(240,68,82,0.13)",
     borderWidth: 1,
-    borderColor: "rgba(240,68,82,0.18)",
+    borderColor: "rgba(240,68,82,0.22)",
     alignItems: "center",
     justifyContent: "center",
   },
 
   headerTitle: {
     color: COLORS.white,
-    fontSize: 14,
-    fontWeight: "800",
+    fontSize: 15,
+    fontWeight: "900",
   },
 
   headerSubtitle: {
     color: COLORS.muted,
     fontSize: 10,
-    marginTop: 4,
+    marginTop: 5,
   },
 
   closeButton: {
-    width: 31,
-    height: 31,
-    borderRadius: 10,
+    width: 33,
+    height: 33,
+    borderRadius: 11,
     backgroundColor: "rgba(255,255,255,0.07)",
     alignItems: "center",
     justifyContent: "center",
@@ -1059,66 +1305,142 @@ const styles = StyleSheet.create({
 
   // DATE
 
+  dateSection: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingBottom: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+
   dateRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.08)",
-    marginBottom: 11,
   },
 
   dateText: {
     color: COLORS.muted,
     fontSize: 10,
-    fontWeight: "600",
+    fontWeight: "700",
   },
 
-  todayBadge: {
-    backgroundColor: "rgba(240,68,82,0.13)",
+  insightBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(240,68,82,0.10)",
     borderWidth: 1,
-    borderColor: "rgba(240,68,82,0.18)",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    marginLeft: "auto",
+    borderColor: "rgba(240,68,82,0.17)",
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 7,
   },
 
-  todayBadgeText: {
+  insightBadgeText: {
     color: COLORS.red,
+    fontSize: 8,
+    fontWeight: "900",
+    letterSpacing: 0.5,
+  },
+
+  // INTRO
+
+  introSection: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    backgroundColor: "rgba(240,68,82,0.055)",
+    borderWidth: 1,
+    borderColor: "rgba(240,68,82,0.12)",
+    borderRadius: 13,
+    padding: 13,
+    marginTop: 15,
+    marginBottom: 18,
+  },
+
+  introIcon: {
+    width: 35,
+    height: 35,
+    borderRadius: 11,
+    backgroundColor: "rgba(240,68,82,0.13)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  introContent: {
+    flex: 1,
+  },
+
+  introTitle: {
+    color: COLORS.white,
+    fontSize: 11,
+    fontWeight: "900",
+    marginBottom: 5,
+  },
+
+  introText: {
+    color: COLORS.muted,
+    fontSize: 10,
+    lineHeight: 16,
+  },
+
+  // SUGGESTIONS
+
+  suggestionScroll: {
+    flexGrow: 0,
+    maxHeight: 350,
+  },
+
+  suggestionContent: {
+    paddingBottom: 3,
+  },
+
+  suggestionHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 13,
+  },
+
+  sectionTitle: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: "900",
+  },
+
+  sectionCount: {
+    color: COLORS.darkMuted,
     fontSize: 8,
     fontWeight: "900",
     letterSpacing: 0.6,
   },
 
-  // SUGGESTION SCROLL
-
-  suggestionScroll: {
-    maxHeight: 295,
-  },
-
-  // SUGGESTION CARDS
+  // INDIVIDUAL SUGGESTION CARD
 
   suggestionCard: {
-    backgroundColor: "#202023",
+    backgroundColor: COLORS.card,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.07)",
-    borderRadius: 13,
-    padding: 12,
-    marginBottom: 9,
+    borderColor: COLORS.border,
+    borderRadius: 15,
+    paddingHorizontal: 14,
+    paddingTop: 15,
+    paddingBottom: 14,
+    marginBottom: 12,
   },
 
   cardTop: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 11,
   },
 
   cardIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1128,42 +1450,43 @@ const styles = StyleSheet.create({
   },
 
   category: {
-    color: COLORS.red,
     fontSize: 8,
     fontWeight: "900",
     letterSpacing: 0.9,
-    marginBottom: 4,
+    marginBottom: 5,
   },
 
   cardTitle: {
     color: COLORS.white,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "800",
+    lineHeight: 17,
   },
 
   number: {
     color: COLORS.darkMuted,
     fontSize: 11,
-    fontWeight: "800",
+    fontWeight: "900",
   },
 
   cardMessage: {
-    color: "#B4B4BC",
-    fontSize: 10,
-    lineHeight: 16,
-    marginTop: 10,
+    color: "#B9B9C1",
+    fontSize: 11,
+    lineHeight: 19,
+    marginTop: 14,
+    marginBottom: 3,
   },
 
   timeTag: {
     flexDirection: "row",
     alignItems: "center",
     alignSelf: "flex-start",
-    gap: 5,
-    backgroundColor: "rgba(240,68,82,0.10)",
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 7,
-    marginTop: 9,
+    gap: 6,
+    backgroundColor: "rgba(240,68,82,0.09)",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    marginTop: 11,
   },
 
   timeText: {
@@ -1172,23 +1495,77 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
 
+  cardBottomLine: {
+    height: 1,
+    backgroundColor: "rgba(255,255,255,0.045)",
+    marginTop: 13,
+  },
+
+  // LOADING / ERROR
+
+  loadingContainer: {
+    paddingVertical: 35,
+    alignItems: "center",
+    gap: 12,
+  },
+
+  loadingText: {
+    color: COLORS.muted,
+    fontSize: 11,
+  },
+
+  emptyCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: 14,
+    padding: 20,
+    alignItems: "center",
+    gap: 10,
+  },
+
+  emptyTitle: {
+    color: COLORS.white,
+    fontSize: 13,
+    fontWeight: "900",
+  },
+
+  emptyMessage: {
+    color: COLORS.muted,
+    fontSize: 11,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+
+  retryButton: {
+    backgroundColor: "rgba(240,68,82,0.14)",
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 9,
+    marginTop: 5,
+  },
+
+  retryText: {
+    color: COLORS.red,
+    fontSize: 10,
+    fontWeight: "900",
+  },
+
   // CHAT BUTTON
 
   chatButton: {
-    height: 43,
+    height: 46,
     backgroundColor: COLORS.red,
-    borderRadius: 11,
+    borderRadius: 12,
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    gap: 9,
-    marginTop: 5,
+    gap: 10,
+    marginTop: 15,
   },
 
   chatButtonText: {
     color: COLORS.white,
     fontSize: 12,
-    fontWeight: "800",
+    fontWeight: "900",
   },
 
   // FOOTER
@@ -1197,24 +1574,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
-    gap: 5,
-    marginTop: 11,
+    gap: 6,
+    marginTop: 12,
   },
 
   footerText: {
     color: COLORS.darkMuted,
     fontSize: 9,
-    fontWeight: "600",
+    fontWeight: "700",
   },
 
-  // SPEECH POINTER
+  // POINTER
 
   pointer: {
     position: "absolute",
     width: 13,
     height: 13,
     backgroundColor: "#171719",
-    borderColor: "rgba(240,68,82,0.35)",
+    borderColor: "rgba(240,68,82,0.30)",
     transform: [{ rotate: "45deg" }],
   },
 

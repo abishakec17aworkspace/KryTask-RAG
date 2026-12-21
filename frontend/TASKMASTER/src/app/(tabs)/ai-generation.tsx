@@ -1,17 +1,18 @@
+import React, { useEffect, useRef, useState } from "react";
 
-import React, { useRef, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TextInput,
   Pressable,
+  ScrollView,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
   Alert,
   Keyboard,
+  StatusBar,
 } from "react-native";
 
 import * as SecureStore from "expo-secure-store";
@@ -21,8 +22,10 @@ import {
   Bot,
   User,
   Send,
-  MessageCircle,
   Database,
+  ChevronDown,
+  Plus,
+  Sparkles,
 } from "lucide-react-native";
 
 // --------------------------------------------------
@@ -58,21 +61,34 @@ type IndexResponse = {
 };
 
 // --------------------------------------------------
+// COLORS
+// --------------------------------------------------
+
+const COLORS = {
+  background: "#0B0B0D",
+  surface: "#171719",
+  surfaceLight: "#202023",
+  border: "#2B2B30",
+  red: "#F04452",
+  white: "#FFFFFF",
+  text: "#EAEAEA",
+  muted: "#929299",
+  green: "#4ADE80",
+  blue: "#60A5FA",
+};
+
+// --------------------------------------------------
 // MARKDOWN CLEANER
 // --------------------------------------------------
 
 const cleanMarkdown = (text: string): string => {
   let result = text.trim();
 
-  // Remove outer Markdown code fences if the AI wraps
-  // its entire response inside ```markdown ... ```
   result = result.replace(
     /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i,
     "$1"
   );
 
-  // Convert escaped Markdown characters into real Markdown.
-  // Example: \*\*Important\*\* becomes **Important**
   result = result.replace(/\\([*_~`#[\]])/g, "$1");
 
   return result.trim();
@@ -84,20 +100,79 @@ const cleanMarkdown = (text: string): string => {
 
 export default function AIGenerationScreen() {
   const [message, setMessage] = useState("");
-  const [isSending, setIsSending] = useState(false);
-  const [isIndexing, setIsIndexing] = useState(false);
-
-  const scrollViewRef = useRef<ScrollView>(null);
-  const inputRef = useRef<TextInput>(null);
 
   const [messages, setMessages] = useState<Message[]>([
     {
-      id: "1",
+      id: "welcome",
       text:
-        "Hey! I'm your **Kry-Task AI Assistant**. 👋\n\nI can help you manage tasks, plan your day, organize projects, and improve your productivity.\n\nWhat would you like to do?",
+        "Hey! I'm your **Kry-Task AI Assistant**. 👋\n\nI can help you manage tasks, plan your day, organize projects, and improve your productivity.\n\nWhat would you like to work on today?",
       sender: "ai",
     },
   ]);
+
+  const [isSending, setIsSending] = useState(false);
+  const [isIndexing, setIsIndexing] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  const inputRef = useRef<TextInput | null>(null);
+
+  // NEW: CHAT SCROLL REFERENCE
+
+  const chatScrollRef = useRef<ScrollView | null>(null);
+
+  const hasUserSentMessage = messages.some(
+    (item) => item.sender === "user"
+  );
+
+  // --------------------------------------------------
+  // KEYBOARD EVENTS
+  // --------------------------------------------------
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === "ios"
+        ? "keyboardWillShow"
+        : "keyboardDidShow";
+
+    const hideEvent =
+      Platform.OS === "ios"
+        ? "keyboardWillHide"
+        : "keyboardDidHide";
+
+    const showSubscription = Keyboard.addListener(
+      showEvent,
+      (event) => {
+        setIsKeyboardVisible(true);
+        setKeyboardHeight(event.endCoordinates.height);
+      }
+    );
+
+    const hideSubscription = Keyboard.addListener(
+      hideEvent,
+      () => {
+        setIsKeyboardVisible(false);
+        setKeyboardHeight(0);
+      }
+    );
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
+
+  // --------------------------------------------------
+  // AUTOMATIC CHAT SCROLL
+  // --------------------------------------------------
+
+  const scrollToLatestMessage = () => {
+    requestAnimationFrame(() => {
+      chatScrollRef.current?.scrollToEnd({
+        animated: true,
+      });
+    });
+  };
 
   // --------------------------------------------------
   // ACCESS TOKEN
@@ -157,7 +232,8 @@ export default function AIGenerationScreen() {
         },
       });
 
-      const responseData: IndexResponse = await response.json();
+      const responseData: IndexResponse =
+        await response.json();
 
       if (!response.ok) {
         throw new Error(
@@ -172,8 +248,6 @@ export default function AIGenerationScreen() {
         "Task Indexing Completed",
         `${responseData.message ?? "Task indexing completed successfully."}\n\nIndexed tasks: ${responseData.indexed_count ?? 0}`
       );
-
-      console.log("RAG INDEXING RESULT:", responseData);
     } catch (error) {
       console.error("KRY TASK INDEXING ERROR:", error);
 
@@ -193,26 +267,28 @@ export default function AIGenerationScreen() {
   // --------------------------------------------------
 
   const handleSendMessage = async (customMessage?: string) => {
-    const trimmedMessage = (customMessage ?? message).trim();
+    const trimmedMessage = (
+      customMessage ?? message
+    ).trim();
 
     if (!trimmedMessage || isSending) return;
 
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: `${Date.now()}-user`,
       text: trimmedMessage,
       sender: "user",
     };
 
-    setMessages((previous) => [...previous, userMessage]);
+    setMessages((previous) => [
+      ...previous,
+      userMessage,
+    ]);
+
     setMessage("");
     setIsSending(true);
 
-    // Keep the latest conversation visible.
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({
-        animated: true,
-      });
-    }, 100);
+    // Scroll to the newly added user message.
+    scrollToLatestMessage();
 
     try {
       const token = await getAccessToken();
@@ -229,7 +305,8 @@ export default function AIGenerationScreen() {
         }),
       });
 
-      const responseData: ChatResponse = await response.json();
+      const responseData: ChatResponse =
+        await response.json();
 
       if (!response.ok) {
         throw new Error(
@@ -246,13 +323,16 @@ export default function AIGenerationScreen() {
         responseData.message ??
         "The backend responded, but no answer was returned.";
 
-      const aiMessage: Message = {
-        id: `${Date.now()}-ai`,
-        text: aiAnswer,
-        sender: "ai",
-      };
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: `${Date.now()}-ai`,
+          text: aiAnswer,
+          sender: "ai",
+        },
+      ]);
 
-      setMessages((previous) => [...previous, aiMessage]);
+      scrollToLatestMessage();
     } catch (error) {
       console.error("KRY AI CHAT ERROR:", error);
 
@@ -269,25 +349,45 @@ export default function AIGenerationScreen() {
           sender: "ai",
         },
       ]);
+
+      scrollToLatestMessage();
     } finally {
       setIsSending(false);
-
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({
-          animated: true,
-        });
-      }, 150);
     }
   };
 
   // --------------------------------------------------
-  // QUICK PROMPTS
+  // NEW CHAT
   // --------------------------------------------------
 
-  const handleQuickPrompt = (prompt: string) => {
+  const handleNewChat = () => {
     if (isSending) return;
 
-    handleSendMessage(prompt);
+    Keyboard.dismiss();
+    setMessage("");
+
+    setMessages([
+      {
+        id: `${Date.now()}-welcome`,
+        text:
+          "Hey! I'm your **Kry-Task AI Assistant**. 👋\n\nWhat would you like to work on today?",
+        sender: "ai",
+      },
+    ]);
+
+    chatScrollRef.current?.scrollTo({
+      y: 0,
+      animated: false,
+    });
+  };
+
+  // --------------------------------------------------
+  // CLOSE KEYBOARD
+  // --------------------------------------------------
+
+  const handleCloseKeyboard = () => {
+    Keyboard.dismiss();
+    inputRef.current?.blur();
   };
 
   // --------------------------------------------------
@@ -301,34 +401,28 @@ export default function AIGenerationScreen() {
       <View
         key={item.id}
         style={[
-          styles.messageRow,
-          !isAI && styles.userMessageRow,
+          styles.messageContainer,
+          !isAI && styles.userMessageContainer,
         ]}
       >
         {isAI && (
-          <View style={styles.messageAvatar}>
-            <Bot size={15} color={COLORS.red} />
+          <View style={styles.aiAvatar}>
+            <Bot size={17} color={COLORS.white} />
           </View>
         )}
 
         <View
           style={[
-            styles.messageBubble,
-            isAI ? styles.aiBubble : styles.userBubble,
+            styles.messageContent,
+            isAI
+              ? styles.aiMessageContent
+              : styles.userMessageContent,
           ]}
         >
           {isAI ? (
             <Markdown
               style={markdownStyles}
               mergeStyle={true}
-              rules={{
-                // Make bold text clearly visible.
-                strong: (node, children, parent, styles) => (
-                  <Text key={node.key} style={styles.strong}>
-                    {children}
-                  </Text>
-                ),
-              }}
             >
               {cleanMarkdown(item.text)}
             </Markdown>
@@ -353,200 +447,225 @@ export default function AIGenerationScreen() {
   // --------------------------------------------------
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 85 : 0}
-    >
-      {/* HEADER */}
+    <View style={styles.keyboardContainer}>
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor={COLORS.background}
+      />
 
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.botAvatar}>
-            <Bot size={22} color={COLORS.white} />
-            <View style={styles.onlineIndicator} />
-          </View>
+      <View style={styles.container}>
 
-          <View style={styles.headerTextContainer}>
-            <Text style={styles.heading}>
-              Kry AI Assistant
-            </Text>
+        {/* HEADER */}
 
-            <Text style={styles.statusText}>
-              {isIndexing
-                ? "Indexing your tasks..."
-                : isSending
-                ? "Generating response..."
-                : "Ready to assist"}
-            </Text>
-          </View>
-        </View>
-
-        <Pressable
-          style={[
-            styles.indexButton,
-            isIndexing && styles.indexButtonDisabled,
-          ]}
-          onPress={handleIndexTasks}
-          disabled={isIndexing}
-        >
-          {isIndexing ? (
-            <ActivityIndicator
-              size="small"
-              color={COLORS.white}
-            />
-          ) : (
-            <Database size={15} color={COLORS.white} />
-          )}
-
-          <Text style={styles.indexButtonText}>
-            {isIndexing ? "Indexing..." : "Index Tasks"}
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* CHAT AREA */}
-
-      <ScrollView
-        ref={scrollViewRef}
-        style={styles.chatArea}
-        contentContainerStyle={styles.chatContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        onContentSizeChange={() =>
-          scrollViewRef.current?.scrollToEnd({
-            animated: true,
-          })
-        }
-      >
-        <View style={styles.dateDivider}>
-          <View style={styles.dividerLine} />
-          <Text style={styles.dateText}>TODAY</Text>
-          <View style={styles.dividerLine} />
-        </View>
-
-        {messages.map(renderMessage)}
-
-        {/* LOADING */}
-
-        {isSending && (
-          <View style={styles.loadingRow}>
-            <View style={styles.messageAvatar}>
-              <Bot size={15} color={COLORS.red} />
+        <View style={styles.header}>
+          <View style={styles.headerLeft}>
+            <View style={styles.headerAvatar}>
+              <Bot size={21} color={COLORS.white} />
+              <View style={styles.onlineIndicator} />
             </View>
 
-            <View style={styles.loadingBubble}>
-              <ActivityIndicator
-                size="small"
-                color={COLORS.red}
-              />
+            <View style={styles.headerInfo}>
+              <Text style={styles.headerTitle}>
+                Kry AI
+              </Text>
 
-              <Text style={styles.loadingText}>
-                Kry AI is thinking...
+              <Text style={styles.headerSubtitle}>
+                {isSending
+                  ? "Generating response..."
+                  : isIndexing
+                  ? "Indexing your tasks..."
+                  : "Your productivity assistant"}
               </Text>
             </View>
           </View>
-        )}
 
-        {/* QUICK PROMPTS */}
+          <View style={styles.headerActions}>
+            <Pressable
+              style={styles.headerIconButton}
+              onPress={handleIndexTasks}
+              disabled={isIndexing}
+              hitSlop={8}
+            >
+              {isIndexing ? (
+                <ActivityIndicator
+                  size="small"
+                  color={COLORS.red}
+                />
+              ) : (
+                <Database
+                  size={18}
+                  color={COLORS.white}
+                />
+              )}
+            </Pressable>
 
-        <View style={styles.quickPromptSection}>
-          <Text style={styles.quickPromptHeading}>
-            TRY ASKING
-          </Text>
-
-          <View style={styles.quickPrompts}>
-            {[
-              "Plan my day",
-              "Create a study schedule",
-              "Show my priorities",
-              "Help me organize my projects",
-            ].map((prompt) => (
-              <Pressable
-                key={prompt}
-                style={[
-                  styles.quickPrompt,
-                  isSending && styles.disabledPrompt,
-                ]}
-                onPress={() => handleQuickPrompt(prompt)}
-                disabled={isSending}
-              >
-                <Text style={styles.quickPromptText}>
-                  {prompt}
-                </Text>
-              </Pressable>
-            ))}
+            <Pressable
+              style={styles.newChatButton}
+              onPress={handleNewChat}
+              disabled={isSending}
+              hitSlop={8}
+            >
+              <Plus size={19} color={COLORS.white} />
+            </Pressable>
           </View>
         </View>
-      </ScrollView>
 
-      {/* INPUT - MOVES ABOVE KEYBOARD */}
+        {/* CHAT MESSAGES */}
 
-      <View style={styles.inputSection}>
-        <View style={styles.inputBox}>
-          <TextInput
-            ref={inputRef}
-            value={message}
-            onChangeText={setMessage}
-            placeholder="Ask Kry AI anything..."
-            placeholderTextColor="#77777F"
-            style={styles.textInput}
-            multiline
-            maxLength={1000}
-            editable={!isSending}
-            returnKeyType="default"
-            blurOnSubmit={false}
-          />
-
-          <Pressable
-            onPress={() => handleSendMessage()}
-            disabled={!message.trim() || isSending}
-            style={[
-              styles.sendButton,
-              (!message.trim() || isSending) &&
-                styles.disabledSendButton,
-            ]}
+        <View style={styles.chatArea}>
+          <ScrollView
+            ref={chatScrollRef}
+            style={styles.chatScroll}
+            contentContainerStyle={styles.chatContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            nestedScrollEnabled
+            onContentSizeChange={() => {
+              chatScrollRef.current?.scrollToEnd({
+                animated: true,
+              });
+            }}
           >
-            {isSending ? (
-              <ActivityIndicator
-                size="small"
-                color={COLORS.white}
-              />
-            ) : (
-              <Send size={17} color={COLORS.white} />
+            <View style={styles.dateContainer}>
+              <Text style={styles.dateText}>
+                TODAY
+              </Text>
+            </View>
+
+            {messages.map(renderMessage)}
+
+            {isSending && (
+              <View style={styles.messageContainer}>
+                <View style={styles.aiAvatar}>
+                  <Bot size={17} color={COLORS.white} />
+                </View>
+
+                <View style={styles.typingBubble}>
+                  <ActivityIndicator
+                    size="small"
+                    color={COLORS.red}
+                  />
+
+                  <Text style={styles.typingText}>
+                    Kry AI is thinking...
+                  </Text>
+                </View>
+              </View>
             )}
-          </Pressable>
+
+            {!hasUserSentMessage && !isSending && (
+              <View style={styles.welcomePrompts}>
+                <View style={styles.promptTitleRow}>
+                  <Sparkles
+                    size={15}
+                    color={COLORS.red}
+                  />
+
+                  <Text style={styles.promptTitle}>
+                    GET STARTED
+                  </Text>
+                </View>
+
+                {[
+                  "Plan my day",
+                  "Create a study schedule",
+                  "Show my priorities",
+                  "Help me organize my projects",
+                ].map((prompt) => (
+                  <Pressable
+                    key={prompt}
+                    style={styles.promptItem}
+                    onPress={() => handleSendMessage(prompt)}
+                  >
+                    <Text style={styles.promptText}>
+                      {prompt}
+                    </Text>
+
+                    <Send
+                      size={14}
+                      color={COLORS.muted}
+                    />
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </ScrollView>
         </View>
 
-        <View style={styles.inputHintRow}>
-          <MessageCircle size={11} color={COLORS.muted} />
+        {/* COMPOSER */}
 
-          <Text style={styles.inputHint}>
-            Your AI productivity assistant
-          </Text>
+        <View
+          style={[
+            styles.composerContainer,
+            isKeyboardVisible && {
+              bottom: Math.max(0, keyboardHeight),
+            },
+          ]}
+        >
+          <View style={styles.composer}>
+            <TextInput
+              ref={inputRef}
+              value={message}
+              onChangeText={setMessage}
+              placeholder="Message Kry AI..."
+              placeholderTextColor={COLORS.muted}
+              style={styles.messageInput}
+              multiline
+              maxLength={1000}
+              editable={!isSending}
+              textAlignVertical="center"
+              blurOnSubmit={false}
+              returnKeyType="default"
+            />
+
+            {isKeyboardVisible && (
+              <Pressable
+                style={styles.keyboardButton}
+                onPress={handleCloseKeyboard}
+                hitSlop={8}
+              >
+                <ChevronDown
+                  size={21}
+                  color={COLORS.muted}
+                />
+              </Pressable>
+            )}
+
+            <Pressable
+              style={[
+                styles.sendButton,
+                (!message.trim() || isSending) &&
+                  styles.sendButtonDisabled,
+              ]}
+              onPress={() => handleSendMessage()}
+              disabled={!message.trim() || isSending}
+            >
+              {isSending ? (
+                <ActivityIndicator
+                  size="small"
+                  color={COLORS.white}
+                />
+              ) : (
+                <Send
+                  size={17}
+                  color={COLORS.white}
+                />
+              )}
+            </Pressable>
+          </View>
+
+          {!isKeyboardVisible && (
+            <Text style={styles.composerFooter}>
+              Kry-Task AI can make mistakes. Check important information.
+            </Text>
+          )}
         </View>
+
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
-
-// --------------------------------------------------
-// COLORS
-// --------------------------------------------------
-
-const COLORS = {
-  background: "#0B0B0D",
-  surface: "#171719",
-  surfaceLight: "#202023",
-  border: "#2B2B30",
-  red: "#F04452",
-  white: "#FFFFFF",
-  text: "#EAEAEA",
-  muted: "#929299",
-  green: "#4ADE80",
-  blue: "#60A5FA",
-};
 
 // --------------------------------------------------
 // MARKDOWN STYLES
@@ -555,24 +674,30 @@ const COLORS = {
 const markdownStyles = StyleSheet.create({
   body: {
     color: COLORS.text,
-    fontSize: 13,
-    lineHeight: 21,
+    fontSize: 14,
+    lineHeight: 22,
+  },
+
+  paragraph: {
+    color: COLORS.text,
+    fontSize: 14,
+    lineHeight: 22,
+    marginTop: 3,
+    marginBottom: 9,
   },
 
   heading1: {
     color: COLORS.white,
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: "800",
-    lineHeight: 30,
-    marginTop: 12,
-    marginBottom: 10,
+    marginTop: 13,
+    marginBottom: 9,
   },
 
   heading2: {
     color: COLORS.white,
     fontSize: 19,
     fontWeight: "800",
-    lineHeight: 26,
     marginTop: 12,
     marginBottom: 8,
   },
@@ -581,17 +706,8 @@ const markdownStyles = StyleSheet.create({
     color: COLORS.red,
     fontSize: 16,
     fontWeight: "700",
-    lineHeight: 23,
     marginTop: 10,
-    marginBottom: 6,
-  },
-
-  paragraph: {
-    color: COLORS.text,
-    fontSize: 13,
-    lineHeight: 21,
-    marginTop: 3,
-    marginBottom: 9,
+    marginBottom: 7,
   },
 
   strong: {
@@ -607,7 +723,6 @@ const markdownStyles = StyleSheet.create({
   link: {
     color: COLORS.blue,
     textDecorationLine: "underline",
-    fontWeight: "600",
   },
 
   blockquote: {
@@ -615,25 +730,24 @@ const markdownStyles = StyleSheet.create({
     borderLeftColor: COLORS.red,
     borderLeftWidth: 3,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
     marginVertical: 9,
   },
 
   bullet_list: {
-    marginVertical: 5,
+    marginVertical: 6,
   },
 
   ordered_list: {
-    marginVertical: 5,
+    marginVertical: 6,
   },
 
   list_item: {
-    marginVertical: 3,
+    marginVertical: 4,
   },
 
   bullet_list_icon: {
     color: COLORS.red,
-    fontSize: 13,
   },
 
   ordered_list_icon: {
@@ -645,8 +759,8 @@ const markdownStyles = StyleSheet.create({
     color: "#F9A8D4",
     backgroundColor: "#29202A",
     fontSize: 12,
-    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
-    paddingHorizontal: 5,
+    fontFamily:
+      Platform.OS === "ios" ? "Menlo" : "monospace",
   },
 
   fence: {
@@ -656,10 +770,11 @@ const markdownStyles = StyleSheet.create({
     borderColor: COLORS.border,
     borderRadius: 9,
     padding: 12,
-    marginVertical: 9,
-    fontSize: 11,
-    lineHeight: 18,
-    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    marginVertical: 10,
+    fontSize: 12,
+    lineHeight: 19,
+    fontFamily:
+      Platform.OS === "ios" ? "Menlo" : "monospace",
   },
 
   code_block: {
@@ -669,43 +784,46 @@ const markdownStyles = StyleSheet.create({
     borderColor: COLORS.border,
     borderRadius: 9,
     padding: 12,
-    marginVertical: 9,
-    fontSize: 11,
-    lineHeight: 18,
-    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    marginVertical: 10,
+    fontSize: 12,
+    lineHeight: 19,
   },
 
   hr: {
     backgroundColor: COLORS.border,
     height: 1,
-    marginVertical: 12,
+    marginVertical: 13,
   },
 
   table: {
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 7,
   },
 
   th: {
     backgroundColor: "#29292E",
     color: COLORS.white,
     fontWeight: "800",
-    padding: 7,
+    padding: 8,
   },
 
   td: {
     color: COLORS.text,
-    padding: 7,
+    padding: 8,
     borderColor: COLORS.border,
   },
 });
 
 // --------------------------------------------------
-// MAIN STYLES
+// COMPONENT STYLES
 // --------------------------------------------------
 
 const styles = StyleSheet.create({
+  keyboardContainer: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -714,14 +832,15 @@ const styles = StyleSheet.create({
   // HEADER
 
   header: {
-    minHeight: 76,
-    paddingHorizontal: 14,
+    minHeight: 67,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    backgroundColor: COLORS.background,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
-    backgroundColor: COLORS.background,
   },
 
   headerLeft: {
@@ -731,277 +850,285 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  headerTextContainer: {
-    flexShrink: 1,
-  },
-
-  botAvatar: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+  headerAvatar: {
+    width: 41,
+    height: 41,
+    borderRadius: 14,
     backgroundColor: COLORS.red,
-    justifyContent: "center",
     alignItems: "center",
+    justifyContent: "center",
   },
 
   onlineIndicator: {
     position: "absolute",
+    width: 10,
+    height: 10,
     right: -2,
     bottom: -2,
-    width: 11,
-    height: 11,
     borderRadius: 6,
     backgroundColor: COLORS.green,
     borderWidth: 2,
     borderColor: COLORS.background,
   },
 
-  heading: {
+  headerInfo: {
+    flex: 1,
+  },
+
+  headerTitle: {
     color: COLORS.white,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: "800",
   },
 
-  statusText: {
+  headerSubtitle: {
     color: COLORS.muted,
-    fontSize: 9,
-    marginTop: 5,
+    fontSize: 10,
+    marginTop: 4,
   },
 
-  // INDEX BUTTON
-
-  indexButton: {
-    minHeight: 36,
-    paddingHorizontal: 10,
+  headerActions: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 8,
+  },
+
+  headerIconButton: {
+    width: 37,
+    height: 37,
+    alignItems: "center",
     justifyContent: "center",
-    gap: 6,
+    backgroundColor: COLORS.surface,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+
+  newChatButton: {
+    width: 37,
+    height: 37,
+    alignItems: "center",
+    justifyContent: "center",
     backgroundColor: COLORS.red,
-    borderRadius: 9,
-    marginLeft: 8,
+    borderRadius: 11,
   },
 
-  indexButtonDisabled: {
-    opacity: 0.65,
-  },
-
-  indexButtonText: {
-    color: COLORS.white,
-    fontSize: 10,
-    fontWeight: "700",
-  },
-
-  // CHAT
+  // CHAT AREA
 
   chatArea: {
+    flex: 1,
+    overflow: "hidden",
+  },
+
+  chatScroll: {
     flex: 1,
   },
 
   chatContent: {
-    padding: 16,
-    paddingBottom: 25,
     flexGrow: 1,
+    paddingHorizontal: 14,
+    paddingTop: 15,
+    paddingBottom: 150,
   },
 
-  dateDivider: {
-    flexDirection: "row",
+  dateContainer: {
     alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    marginVertical: 12,
-    marginBottom: 24,
-  },
-
-  dividerLine: {
-    width: 48,
-    height: 1,
-    backgroundColor: COLORS.border,
+    marginBottom: 23,
   },
 
   dateText: {
     color: COLORS.muted,
-    fontSize: 8,
+    fontSize: 9,
     fontWeight: "800",
-    letterSpacing: 1.2,
+    letterSpacing: 1.5,
   },
 
-  messageRow: {
+  // MESSAGES
+
+  messageContainer: {
     flexDirection: "row",
     alignItems: "flex-end",
     gap: 8,
-    marginBottom: 18,
+    marginBottom: 19,
   },
 
-  userMessageRow: {
+  userMessageContainer: {
     justifyContent: "flex-end",
   },
 
-  messageAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
-    backgroundColor: COLORS.surfaceLight,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+  aiAvatar: {
+    width: 31,
+    height: 31,
+    borderRadius: 11,
+    backgroundColor: COLORS.red,
     justifyContent: "center",
     alignItems: "center",
   },
 
   userAvatar: {
-    width: 30,
-    height: 30,
+    width: 29,
+    height: 29,
     borderRadius: 10,
     backgroundColor: "#303034",
     justifyContent: "center",
     alignItems: "center",
   },
 
-  messageBubble: {
+  messageContent: {
     maxWidth: "82%",
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
 
-  aiBubble: {
+  aiMessageContent: {
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
+    borderRadius: 15,
     borderBottomLeftRadius: 4,
   },
 
-  userBubble: {
+  userMessageContent: {
     backgroundColor: COLORS.red,
+    borderRadius: 17,
     borderBottomRightRadius: 4,
+    maxWidth: "78%",
   },
 
   userMessageText: {
     color: COLORS.white,
-    fontSize: 12,
-    lineHeight: 19,
+    fontSize: 14,
+    lineHeight: 21,
   },
 
   // LOADING
 
-  loadingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 18,
-  },
-
-  loadingBubble: {
+  typingBubble: {
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    paddingHorizontal: 13,
-    paddingVertical: 12,
     borderRadius: 14,
   },
 
-  loadingText: {
+  typingText: {
     color: COLORS.muted,
     fontSize: 11,
   },
 
-  // QUICK PROMPTS
+  // STARTER PROMPTS
 
-  quickPromptSection: {
-    marginLeft: 38,
-    marginTop: 5,
-  },
-
-  quickPromptHeading: {
-    color: COLORS.muted,
-    fontSize: 8,
-    fontWeight: "800",
-    letterSpacing: 1,
-    marginBottom: 10,
-  },
-
-  quickPrompts: {
-    flexDirection: "row",
-    flexWrap: "wrap",
+  welcomePrompts: {
+    marginLeft: 39,
+    marginTop: 3,
+    marginBottom: 20,
     gap: 8,
   },
 
-  quickPrompt: {
+  promptTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginBottom: 5,
+  },
+
+  promptTitle: {
+    color: COLORS.muted,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1,
+  },
+
+  promptItem: {
+    minHeight: 43,
+    paddingHorizontal: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 9,
+    borderRadius: 11,
   },
 
-  disabledPrompt: {
-    opacity: 0.5,
-  },
-
-  quickPromptText: {
-    color: "#E5E5E5",
-    fontSize: 10,
+  promptText: {
+    color: COLORS.text,
+    fontSize: 12,
     fontWeight: "600",
   },
 
-  // INPUT
+  // COMPOSER
 
-  inputSection: {
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === "ios" ? 12 : 10,
+  composerContainer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 100,
+    elevation: 10,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    paddingBottom: Platform.OS === "ios" ? 10 : 55,
+    backgroundColor: COLORS.background,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    backgroundColor: COLORS.background,
   },
 
-  inputBox: {
-    minHeight: 50,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
+  composer: {
+    minHeight: 53,
+    maxHeight: 110,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 11,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: "#39393F",
+    borderRadius: 19,
+    paddingLeft: 15,
+    paddingRight: 7,
   },
 
-  textInput: {
+  messageInput: {
     flex: 1,
+    minHeight: 43,
+    maxHeight: 80,
+    paddingTop: 10,
+    paddingBottom: 9,
+    paddingRight: 8,
     color: COLORS.white,
-    fontSize: 13,
-    maxHeight: 90,
-    paddingVertical: 11,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+
+  keyboardButton: {
+    width: 34,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 3,
   },
 
   sendButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
+    width: 39,
+    height: 39,
+    borderRadius: 13,
     backgroundColor: COLORS.red,
-    justifyContent: "center",
     alignItems: "center",
-    marginLeft: 8,
+    justifyContent: "center",
+    marginLeft: 3,
   },
 
-  disabledSendButton: {
+  sendButtonDisabled: {
     backgroundColor: "#493034",
   },
 
-  inputHintRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-    marginTop: 9,
-  },
-
-  inputHint: {
+  composerFooter: {
     color: COLORS.muted,
     fontSize: 9,
+    textAlign: "center",
+    marginTop: 8,
   },
 });

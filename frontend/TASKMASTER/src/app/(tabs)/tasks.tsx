@@ -88,7 +88,7 @@ type Task = {
 // DATE HELPERS
 // --------------------------------------------------
 
-const getIndiaToday = () => {
+const getIndiaToday = (): string => {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
@@ -119,9 +119,11 @@ const formatShortDate = (value: string) => {
     day: date.toLocaleDateString("en-US", {
       day: "2-digit",
     }),
+
     month: date.toLocaleDateString("en-US", {
       month: "short",
     }),
+
     weekday: date.toLocaleDateString("en-US", {
       weekday: "short",
     }),
@@ -174,6 +176,7 @@ const getTimeValue = (value: string | null) => {
   const period = match[3]?.toUpperCase();
 
   if (period === "PM" && hours !== 12) hours += 12;
+
   if (period === "AM" && hours === 12) hours = 0;
 
   return hours * 60 + minutes;
@@ -193,6 +196,10 @@ const getUserId = async (): Promise<string> => {
   try {
     const payload = token.split(".")[1];
 
+    if (!payload) {
+      throw new Error("Invalid access token.");
+    }
+
     const normalized = payload
       .replace(/-/g, "+")
       .replace(/_/g, "/");
@@ -206,6 +213,7 @@ const getUserId = async (): Promise<string> => {
     }
 
     return String(decoded.sub);
+
   } catch {
     throw new Error(
       "Unable to identify your account. Please log in again."
@@ -227,7 +235,7 @@ const getLocalTasks = async (
       SELECT *
       FROM tasks
       WHERE user_id = ?
-        AND is_deleted = 0
+        AND COALESCE(is_deleted, 0) = 0
       ORDER BY task_date ASC, start_time ASC, created_at ASC
     `,
     [userId]
@@ -249,49 +257,52 @@ const updateLocalTaskStatus = async (
 
   const now = new Date().toISOString();
 
-  await db.runAsync(
-    `
-      UPDATE tasks
-      SET status = ?,
-          updated_at = ?,
-          sync_status = 'pending'
-      WHERE id = ?
-        AND user_id = ?
-    `,
-    [status, now, taskId, userId]
-  );
+  await db.withTransactionAsync(async () => {
 
-  // Remove an older pending status update for this task.
-  await db.runAsync(
-    `
-      DELETE FROM sync_queue
-      WHERE task_id = ?
-        AND user_id = ?
-        AND operation = 'update'
-    `,
-    [taskId, userId]
-  );
+    await db.runAsync(
+      `
+        UPDATE tasks
+        SET status = ?,
+            updated_at = ?,
+            sync_status = 'pending'
+        WHERE id = ?
+          AND user_id = ?
+      `,
+      [status, now, taskId, userId]
+    );
 
-  await db.runAsync(
-    `
-      INSERT INTO sync_queue (
-        task_id,
-        user_id,
-        operation,
-        payload,
-        created_at,
-        retry_count
-      )
-      VALUES (?, ?, ?, ?, ?, 0)
-    `,
-    [
-      taskId,
-      userId,
-      "update",
-      JSON.stringify({ status }),
-      now,
-    ]
-  );
+    await db.runAsync(
+      `
+        DELETE FROM sync_queue
+        WHERE task_id = ?
+          AND user_id = ?
+          AND operation = 'update'
+      `,
+      [taskId, userId]
+    );
+
+    await db.runAsync(
+      `
+        INSERT INTO sync_queue (
+          task_id,
+          user_id,
+          operation,
+          payload,
+          created_at,
+          retry_count
+        )
+        VALUES (?, ?, ?, ?, ?, 0)
+      `,
+      [
+        taskId,
+        userId,
+        "update",
+        JSON.stringify({ status }),
+        now,
+      ]
+    );
+
+  });
 };
 
 // --------------------------------------------------
@@ -322,12 +333,20 @@ export default function TasksScreen() {
   const router = useRouter();
 
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [selectedDate, setSelectedDate] = useState(getIndiaToday());
+
+  const [selectedDate, setSelectedDate] = useState(
+    getIndiaToday()
+  );
 
   const [loading, setLoading] = useState(true);
+
   const [refreshing, setRefreshing] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
-  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(
+    null
+  );
 
   // ------------------------------------------------
   // RESTORE CLOUD TASKS + LOAD SQLITE
@@ -341,11 +360,8 @@ export default function TasksScreen() {
 
       setError(null);
 
-      // 1. Identify the logged-in user.
       const userId = await getUserId();
 
-      // 2. Restore tasks from Supabase.
-      // Cloud tasks that still exist are downloaded again.
       try {
         const restoreResult = await restoreTasksFromServer(userId);
 
@@ -353,18 +369,16 @@ export default function TasksScreen() {
           "TASK RESTORATION RESULT:",
           restoreResult
         );
+
       } catch (syncError) {
-        // Cloud unavailable? Existing SQLite tasks can still display.
         console.log(
           "CLOUD RESTORATION UNAVAILABLE:",
           syncError
         );
       }
 
-      // 3. Load tasks from SQLite.
       const localTasks = await getLocalTasks(userId);
 
-      // 4. Update the Timeline.
       setTasks(localTasks);
 
       console.log(
@@ -396,26 +410,65 @@ export default function TasksScreen() {
   );
 
   // ------------------------------------------------
-  // AVAILABLE SCHEDULED DATES
+  // AVAILABLE DATES
+  // 3 PAST DAYS + TODAY + FUTURE TASK DATES
   // ------------------------------------------------
 
   const availableDates = useMemo(() => {
-    return Array.from(
-      new Set(tasks.map((task) => task.task_date))
-    ).sort((a, b) => a.localeCompare(b));
+
+    const today = getIndiaToday();
+
+    const dates: string[] = [];
+
+    // Generate previous 3 dates.
+    for (let i = 3; i >= 1; i--) {
+
+      const date = parseDate(today);
+
+      date.setDate(date.getDate() - i);
+
+      const formattedDate = [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0"),
+      ].join("-");
+
+      dates.push(formattedDate);
+    }
+
+    // Always include today.
+    dates.push(today);
+
+    // Include all future dates having tasks.
+    const futureDates = Array.from(
+      new Set(
+        tasks.map((task) => task.task_date)
+      )
+    )
+      .filter((date) => date > today)
+      .sort((a, b) => a.localeCompare(b));
+
+    return [
+      ...dates,
+      ...futureDates,
+    ];
+
   }, [tasks]);
+
+  // ------------------------------------------------
+  // ACTIVE DATE
+  // ------------------------------------------------
 
   const activeDate = availableDates.includes(selectedDate)
     ? selectedDate
-    : availableDates.includes(getIndiaToday())
-      ? getIndiaToday()
-      : availableDates[0] || getIndiaToday();
+    : getIndiaToday();
 
   // ------------------------------------------------
   // TASKS FOR SELECTED DATE
   // ------------------------------------------------
 
   const dailyTasks = useMemo(() => {
+
     return tasks
       .filter((task) => task.task_date === activeDate)
       .sort(
@@ -423,6 +476,7 @@ export default function TasksScreen() {
           getTimeValue(a.start_time) -
           getTimeValue(b.start_time)
       );
+
   }, [tasks, activeDate]);
 
   // ------------------------------------------------
@@ -460,16 +514,18 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   const toggleTask = async (task: Task) => {
+
     if (updatingTaskId) return;
 
     const previousStatus = task.status;
 
     const newStatus: TaskStatus =
-      previousStatus === "completed" ? "pending" : "completed";
+      previousStatus === "completed"
+        ? "pending"
+        : "completed";
 
     setUpdatingTaskId(task.id);
 
-    // Optimistic update.
     setTasks((previous) =>
       previous.map((item) =>
         item.id === task.id
@@ -479,6 +535,7 @@ export default function TasksScreen() {
     );
 
     try {
+
       const userId = await getUserId();
 
       await updateLocalTaskStatus(
@@ -488,6 +545,7 @@ export default function TasksScreen() {
       );
 
     } catch (err: any) {
+
       setTasks((previous) =>
         previous.map((item) =>
           item.id === task.id
@@ -511,15 +569,6 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   const renderDateSelector = () => {
-    if (availableDates.length === 0) {
-      return (
-        <View style={styles.noDatesContainer}>
-          <Text style={styles.noDatesText}>
-            No scheduled dates yet.
-          </Text>
-        </View>
-      );
-    }
 
     return (
       <ScrollView
@@ -527,8 +576,15 @@ export default function TasksScreen() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.dateList}
       >
+
         {availableDates.map((date) => {
+
           const active = date === activeDate;
+
+          const isToday = date === getIndiaToday();
+
+          const isPast = date < getIndiaToday();
+
           const dateInfo = formatShortDate(date);
 
           const count = tasks.filter(
@@ -544,13 +600,18 @@ export default function TasksScreen() {
                 active && styles.activeDateItem,
               ]}
             >
+
               <Text
                 style={[
                   styles.dateWeekday,
                   active && styles.activeDateText,
                 ]}
               >
-                {dateInfo.weekday}
+                {isToday
+                  ? "TODAY"
+                  : isPast
+                    ? dateInfo.weekday
+                    : dateInfo.weekday}
               </Text>
 
               <Text
@@ -579,9 +640,11 @@ export default function TasksScreen() {
               >
                 {count} Tasks
               </Text>
+
             </Pressable>
           );
         })}
+
       </ScrollView>
     );
   };
@@ -591,6 +654,7 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   const renderTask = (task: Task, index: number) => {
+
     const isLast = index === dailyTasks.length - 1;
 
     const completed = task.status === "completed";
@@ -601,7 +665,9 @@ export default function TasksScreen() {
 
     return (
       <View key={task.id} style={styles.timelineRow}>
+
         <View style={styles.timeColumn}>
+
           <Text style={styles.startTime}>
             {formatTime(task.start_time)}
           </Text>
@@ -609,9 +675,11 @@ export default function TasksScreen() {
           <Text style={styles.endTime}>
             {formatTime(task.end_time)}
           </Text>
+
         </View>
 
         <View style={styles.timelineTrack}>
+
           <View
             style={[
               styles.timelineDot,
@@ -623,11 +691,16 @@ export default function TasksScreen() {
             )}
           </View>
 
-          {!isLast && <View style={styles.timelineLine} />}
+          {!isLast && (
+            <View style={styles.timelineLine} />
+          )}
+
         </View>
 
         <View style={styles.taskContent}>
+
           <View style={styles.taskTopRow}>
+
             <View style={styles.categoryBadge}>
               <Text style={styles.categoryText}>
                 {(task.category || "GENERAL").toUpperCase()}
@@ -640,23 +713,32 @@ export default function TasksScreen() {
               hitSlop={10}
               style={styles.completionButton}
             >
+
               {updatingTaskId === task.id ? (
+
                 <ActivityIndicator
                   size="small"
                   color={COLORS.red}
                 />
+
               ) : completed ? (
+
                 <CheckCircle2
                   size={19}
                   color={COLORS.red}
                 />
+
               ) : (
+
                 <Circle
                   size={19}
                   color={COLORS.subtle}
                 />
+
               )}
+
             </Pressable>
+
           </View>
 
           <Text
@@ -675,8 +757,13 @@ export default function TasksScreen() {
           ) : null}
 
           <View style={styles.taskBottomRow}>
+
             <View style={styles.priorityRow}>
-              <Flag size={12} color={priorityColor} />
+
+              <Flag
+                size={12}
+                color={priorityColor}
+              />
 
               <Text
                 style={[
@@ -687,19 +774,30 @@ export default function TasksScreen() {
                 {priority.charAt(0).toUpperCase() +
                   priority.slice(1)} Priority
               </Text>
+
             </View>
 
             <View style={styles.durationRow}>
-              <Clock3 size={11} color={COLORS.subtle} />
+
+              <Clock3
+                size={11}
+                color={COLORS.subtle}
+              />
 
               <Text style={styles.durationText}>
                 {formatTime(task.start_time)} - {formatTime(task.end_time)}
               </Text>
+
             </View>
+
           </View>
 
-          {!isLast && <View style={styles.taskSeparator} />}
+          {!isLast && (
+            <View style={styles.taskSeparator} />
+          )}
+
         </View>
+
       </View>
     );
   };
@@ -709,8 +807,13 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   const renderLoading = () => (
+
     <View style={styles.centerState}>
-      <ActivityIndicator size="large" color={COLORS.red} />
+
+      <ActivityIndicator
+        size="large"
+        color={COLORS.red}
+      />
 
       <Text style={styles.stateTitle}>
         Restoring Your Tasks...
@@ -719,6 +822,7 @@ export default function TasksScreen() {
       <Text style={styles.stateDescription}>
         Fetching your saved tasks and updating your local database.
       </Text>
+
     </View>
   );
 
@@ -727,8 +831,13 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   const renderError = () => (
+
     <View style={styles.emptyCard}>
-      <ListTodo size={28} color={COLORS.red} />
+
+      <ListTodo
+        size={28}
+        color={COLORS.red}
+      />
 
       <Text style={styles.emptyTitle}>
         Unable to Restore Tasks
@@ -746,6 +855,7 @@ export default function TasksScreen() {
           Try Again
         </Text>
       </Pressable>
+
     </View>
   );
 
@@ -754,29 +864,42 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   const renderEmptyState = () => (
+
     <View style={styles.emptyCard}>
-      <ListTodo size={28} color={COLORS.red} />
+
+      <ListTodo
+        size={28}
+        color={COLORS.red}
+      />
 
       <Text style={styles.emptyTitle}>
         No Tasks Scheduled
       </Text>
 
       <Text style={styles.emptyDescription}>
-        {availableDates.length === 0
-          ? "No tasks were found in your cloud database."
-          : "There are no tasks scheduled for this date."}
+        {activeDate === getIndiaToday()
+          ? "You don't have any tasks scheduled for today."
+          : activeDate < getIndiaToday()
+            ? "There are no tasks saved for this previous date."
+            : "There are no tasks scheduled for this date."}
       </Text>
 
       <Pressable
         style={styles.emptyButton}
         onPress={handleAddTask}
       >
-        <Plus size={15} color="#FFFFFF" />
+
+        <Plus
+          size={15}
+          color="#FFFFFF"
+        />
 
         <Text style={styles.emptyButtonText}>
           Create Task
         </Text>
+
       </Pressable>
+
     </View>
   );
 
@@ -785,7 +908,9 @@ export default function TasksScreen() {
   // ------------------------------------------------
 
   return (
+
     <View style={styles.container}>
+
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
@@ -798,8 +923,13 @@ export default function TasksScreen() {
           />
         }
       >
+
+        {/* HEADER */}
+
         <View style={styles.header}>
+
           <View>
+
             <Text style={styles.eyebrow}>
               YOUR PRODUCTIVITY
             </Text>
@@ -811,14 +941,19 @@ export default function TasksScreen() {
             <Text style={styles.headerSubtitle}>
               Manage and organize your daily activities.
             </Text>
+
           </View>
 
           <Pressable
             style={styles.addButton}
             onPress={handleAddTask}
           >
-            <Plus size={20} color="#FFFFFF" />
+            <Plus
+              size={20}
+              color="#FFFFFF"
+            />
           </Pressable>
+
         </View>
 
         {/* TODAY'S TASKS */}
@@ -827,11 +962,16 @@ export default function TasksScreen() {
           style={styles.todayTasksNavigation}
           onPress={handleTodayTasks}
         >
+
           <View style={styles.todayTasksIcon}>
-            <CalendarDays size={19} color={COLORS.red} />
+            <CalendarDays
+              size={19}
+              color={COLORS.red}
+            />
           </View>
 
           <View style={styles.todayTasksTextContainer}>
+
             <Text style={styles.todayTasksTitle}>
               Today's Tasks
             </Text>
@@ -839,42 +979,68 @@ export default function TasksScreen() {
             <Text style={styles.todayTasksSubtitle}>
               View and manage your daily task schedule
             </Text>
+
           </View>
 
-          <ChevronRight size={20} color="#737373" />
+          <ChevronRight
+            size={20}
+            color="#737373"
+          />
+
         </Pressable>
 
         {/* SCHEDULED DATES */}
 
         <View style={styles.datesSection}>
+
           <View style={styles.sectionHeading}>
+
             <View style={styles.sectionTitleRow}>
-              <CalendarDays size={15} color={COLORS.red} />
+
+              <CalendarDays
+                size={15}
+                color={COLORS.red}
+              />
 
               <Text style={styles.sectionTitle}>
                 Scheduled Dates
               </Text>
+
             </View>
 
             <Text style={styles.sectionCount}>
               {availableDates.length} Dates
             </Text>
+
           </View>
 
           {loading && tasks.length === 0 ? (
+
             <View style={styles.smallLoading}>
-              <ActivityIndicator size="small" color={COLORS.red} />
+
+              <ActivityIndicator
+                size="small"
+                color={COLORS.red}
+              />
+
             </View>
+
           ) : (
+
             renderDateSelector()
+
           )}
+
         </View>
 
         {/* TASK TIMELINE */}
 
         <View style={styles.timelineSection}>
+
           <View style={styles.timelineHeading}>
+
             <View>
+
               <Text style={styles.timelineTitle}>
                 Task Timeline
               </Text>
@@ -882,29 +1048,50 @@ export default function TasksScreen() {
               <Text style={styles.timelineSubtitle}>
                 {formatDate(activeDate)}
               </Text>
+
             </View>
 
             <View style={styles.timelineIcon}>
-              <Clock3 size={17} color={COLORS.red} />
+
+              <Clock3
+                size={17}
+                color={COLORS.red}
+              />
+
             </View>
+
           </View>
 
           {loading && tasks.length === 0 ? (
+
             renderLoading()
+
           ) : error && tasks.length === 0 ? (
+
             renderError()
+
           ) : dailyTasks.length > 0 ? (
+
             <View style={styles.timelineContainer}>
+
               {dailyTasks.map(renderTask)}
+
             </View>
+
           ) : (
+
             renderEmptyState()
+
           )}
+
         </View>
 
         <View style={{ height: 35 }} />
+
       </ScrollView>
+
     </View>
+
   );
 }
 
@@ -913,6 +1100,7 @@ export default function TasksScreen() {
 // --------------------------------------------------
 
 const styles = StyleSheet.create({
+
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -1045,6 +1233,7 @@ const styles = StyleSheet.create({
   activeDateItem: {
     backgroundColor: COLORS.redSoft,
     borderColor: COLORS.red,
+    borderWidth: 1.5,
   },
 
   dateWeekday: {
@@ -1082,15 +1271,6 @@ const styles = StyleSheet.create({
   activeDateCountText: {
     color: COLORS.red,
     fontWeight: "800",
-  },
-
-  noDatesContainer: {
-    paddingVertical: 12,
-  },
-
-  noDatesText: {
-    color: COLORS.muted,
-    fontSize: 10,
   },
 
   smallLoading: {
@@ -1334,4 +1514,5 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
   },
+
 });
