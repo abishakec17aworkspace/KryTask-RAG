@@ -1,5 +1,6 @@
 
 import React, { useEffect, useState } from "react";
+
 import {
   View,
   Text,
@@ -18,6 +19,7 @@ import { useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 
 import Landing from "../../../assets/images/dow.jpg";
+
 import { loginUser, signupUser } from "../../services/authService";
 import { useAuth } from "@/context/AuthContext";
 
@@ -27,27 +29,42 @@ export default function AuthScreen() {
   const [loading, setLoading] = useState(false);
 
   const router = useRouter();
-  const { checkAuth } = useAuth();
+
+  const { setAuthenticatedSession } = useAuth();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
+  // =====================================================
+  // KEYBOARD VISIBILITY
+  // =====================================================
+
   useEffect(() => {
     const showEvent =
-      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+      Platform.OS === "ios"
+        ? "keyboardWillShow"
+        : "keyboardDidShow";
 
     const hideEvent =
-      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+      Platform.OS === "ios"
+        ? "keyboardWillHide"
+        : "keyboardDidHide";
 
-    const showSubscription = Keyboard.addListener(showEvent, () => {
-      setKeyboardVisible(true);
-    });
+    const showSubscription = Keyboard.addListener(
+      showEvent,
+      () => {
+        setKeyboardVisible(true);
+      }
+    );
 
-    const hideSubscription = Keyboard.addListener(hideEvent, () => {
-      setKeyboardVisible(false);
-    });
+    const hideSubscription = Keyboard.addListener(
+      hideEvent,
+      () => {
+        setKeyboardVisible(false);
+      }
+    );
 
     return () => {
       showSubscription.remove();
@@ -55,10 +72,14 @@ export default function AuthScreen() {
     };
   }, []);
 
+  // =====================================================
+  // HANDLE LOGIN / SIGNUP
+  // =====================================================
+
   const handleSubmit = async () => {
     Keyboard.dismiss();
 
-    // Basic validation
+    // BASIC VALIDATION
     if (!email.trim() || !password.trim()) {
       Alert.alert(
         "Missing Fields",
@@ -68,12 +89,18 @@ export default function AuthScreen() {
     }
 
     if (!isLogin && !name.trim()) {
-      Alert.alert("Missing Name", "Please enter your full name.");
+      Alert.alert(
+        "Missing Name",
+        "Please enter your full name."
+      );
       return;
     }
 
     if (!isLogin && password !== confirmPassword) {
-      Alert.alert("Password Mismatch", "Your passwords do not match.");
+      Alert.alert(
+        "Password Mismatch",
+        "Your passwords do not match."
+      );
       return;
     }
 
@@ -82,18 +109,32 @@ export default function AuthScreen() {
     setLoading(true);
 
     try {
+      // =================================================
+      // LOGIN
+      // =================================================
+
       if (isLogin) {
-        // LOGIN API
         const result = await loginUser(
           email.trim(),
           password
         );
 
-        if (!result.access_token || !result.refresh_token) {
-          throw new Error("Authentication tokens were not received.");
+        if (
+          !result.access_token ||
+          !result.refresh_token
+        ) {
+          throw new Error(
+            "Authentication tokens were not received."
+          );
         }
 
-        // Securely store tokens
+        if (!result.user?.id) {
+          throw new Error(
+            "User ID was not received from the login API."
+          );
+        }
+
+        // SAVE TOKENS
         await SecureStore.setItemAsync(
           "access_token",
           result.access_token
@@ -104,26 +145,35 @@ export default function AuthScreen() {
           result.refresh_token
         );
 
-        // Verify the saved session
-        const isAuthenticated = await checkAuth();
+        // SET LOCAL AUTHENTICATED STATE
+        // Supabase has already verified the credentials
+        // through the login API.
+        setAuthenticatedSession(
+          String(result.user.id)
+        );
 
-        if (!isAuthenticated) {
-          throw new Error(
-            "Login succeeded, but the session could not be verified. Please check your backend authentication endpoint."
-          );
-        }
+        console.log("LOGIN SUCCESSFUL");
+        console.log("USER ID:", result.user.id);
 
-        Alert.alert("Success", "Login successful!");
+        Alert.alert(
+          "Success",
+          "Login successful!"
+        );
 
         router.replace("/home");
 
       } else {
-        // SIGNUP API
+
+        // =================================================
+        // SIGNUP
+        // =================================================
+
         const result = await signupUser(
           email.trim(),
           password
         );
 
+        // EMAIL CONFIRMATION REQUIRED
         if (
           result.requires_email_confirmation ||
           !result.access_token ||
@@ -137,10 +187,17 @@ export default function AuthScreen() {
           setIsLogin(true);
           setPassword("");
           setConfirmPassword("");
+
           return;
         }
 
-        // Store tokens if Supabase immediately creates a session
+        if (!result.user?.id) {
+          throw new Error(
+            "User ID was not received from the signup API."
+          );
+        }
+
+        // SAVE TOKENS
         await SecureStore.setItemAsync(
           "access_token",
           result.access_token
@@ -151,22 +208,24 @@ export default function AuthScreen() {
           result.refresh_token
         );
 
-        // Verify the saved session
-        const isAuthenticated = await checkAuth();
+        // SET LOCAL AUTHENTICATED STATE
+        setAuthenticatedSession(
+          String(result.user.id)
+        );
 
-        if (!isAuthenticated) {
-          throw new Error(
-            "Account created, but the session could not be verified. Please check your backend authentication endpoint."
-          );
-        }
+        console.log("SIGNUP SUCCESSFUL");
+        console.log("USER ID:", result.user.id);
 
-        Alert.alert("Success", "Account created successfully!");
+        Alert.alert(
+          "Success",
+          "Account created successfully!"
+        );
 
         router.replace("/home");
       }
 
     } catch (error) {
-      console.log("Authentication Error:", error);
+      console.log("AUTHENTICATION ERROR:", error);
 
       const message =
         error instanceof Error
@@ -183,14 +242,24 @@ export default function AuthScreen() {
     }
   };
 
+  // =====================================================
+  // TOGGLE LOGIN / SIGNUP
+  // =====================================================
+
   const toggleAuthMode = () => {
     if (loading) return;
 
     Keyboard.dismiss();
+
     setIsLogin((previous) => !previous);
+
     setPassword("");
     setConfirmPassword("");
   };
+
+  // =====================================================
+  // UI
+  // =====================================================
 
   return (
     <View style={styles.container}>
@@ -205,15 +274,24 @@ export default function AuthScreen() {
 
       <KeyboardAvoidingView
         style={styles.keyboardContainer}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={
+          Platform.OS === "ios"
+            ? "padding"
+            : "height"
+        }
         keyboardVerticalOffset={0}
       >
 
         <View style={styles.contentArea}>
 
+          {/* INTRO */}
+
           <View style={styles.intro}>
+
             <Text style={styles.heading}>
-              {isLogin ? "Welcome Back." : "Get Started."}
+              {isLogin
+                ? "Welcome Back."
+                : "Get Started."}
             </Text>
 
             <Text style={styles.introText}>
@@ -221,20 +299,30 @@ export default function AuthScreen() {
                 ? "Stay focused, stay organized, and take control of your day. Login to continue your productivity journey with TaskMaster."
                 : "Bring all your tasks, projects, and priorities together. Create your account and start organizing your day."}
             </Text>
+
           </View>
+
+          {/* AUTH FORM */}
 
           <View
             style={[
               styles.authSection,
               {
-                marginBottom: keyboardVisible ? 12 : 60,
+                marginBottom: keyboardVisible
+                  ? 12
+                  : 60,
               },
             ]}
           >
 
+            {/* FULL NAME */}
+
             {!isLogin && (
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Full Name</Text>
+
+                <Text style={styles.label}>
+                  Full Name
+                </Text>
 
                 <TextInput
                   style={styles.input}
@@ -245,11 +333,17 @@ export default function AuthScreen() {
                   editable={!loading}
                   returnKeyType="next"
                 />
+
               </View>
             )}
 
+            {/* EMAIL */}
+
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>Email Address</Text>
+
+              <Text style={styles.label}>
+                Email Address
+              </Text>
 
               <TextInput
                 style={styles.input}
@@ -263,10 +357,16 @@ export default function AuthScreen() {
                 editable={!loading}
                 returnKeyType="next"
               />
+
             </View>
 
+            {/* PASSWORD */}
+
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>Password</Text>
+
+              <Text style={styles.label}>
+                Password
+              </Text>
 
               <TextInput
                 style={styles.input}
@@ -276,13 +376,21 @@ export default function AuthScreen() {
                 value={password}
                 onChangeText={setPassword}
                 editable={!loading}
-                returnKeyType={isLogin ? "done" : "next"}
+                returnKeyType={
+                  isLogin ? "done" : "next"
+                }
               />
+
             </View>
+
+            {/* CONFIRM PASSWORD */}
 
             {!isLogin && (
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Confirm Password</Text>
+
+                <Text style={styles.label}>
+                  Confirm Password
+                </Text>
 
                 <TextInput
                   style={styles.input}
@@ -294,16 +402,29 @@ export default function AuthScreen() {
                   editable={!loading}
                   returnKeyType="done"
                 />
+
               </View>
             )}
 
+            {/* FORGOT PASSWORD */}
+
             {isLogin && (
-              <Pressable style={styles.forgotButton}>
+              <Pressable
+                style={styles.forgotButton}
+                onPress={() => {
+                  Alert.alert(
+                    "Forgot Password",
+                    "Password reset is not configured yet."
+                  );
+                }}
+              >
                 <Text style={styles.forgotText}>
                   Forgot Password?
                 </Text>
               </Pressable>
             )}
+
+            {/* SUBMIT BUTTON */}
 
             <Pressable
               onPress={handleSubmit}
@@ -313,16 +434,23 @@ export default function AuthScreen() {
                 loading && { opacity: 0.7 },
               ]}
             >
+
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.submitText}>
-                  {isLogin ? "Login" : "Create Account"}
+                  {isLogin
+                    ? "Login"
+                    : "Create Account"}
                 </Text>
               )}
+
             </Pressable>
 
+            {/* SWITCH LOGIN / SIGNUP */}
+
             <View style={styles.footer}>
+
               <Text style={styles.footerText}>
                 {isLogin
                   ? "Don't have an account? "
@@ -337,9 +465,12 @@ export default function AuthScreen() {
                   {isLogin ? "Sign Up" : "Login"}
                 </Text>
               </Pressable>
+
             </View>
 
           </View>
+
+          {/* BOTTOM TEXT */}
 
           {!keyboardVisible && (
             <Text style={styles.bottomText}>
@@ -350,11 +481,17 @@ export default function AuthScreen() {
         </View>
 
       </KeyboardAvoidingView>
+
     </View>
   );
 }
 
+// =====================================================
+// STYLES
+// =====================================================
+
 const styles = StyleSheet.create({
+
   container: {
     flex: 1,
     backgroundColor: "#080810",
@@ -478,4 +615,5 @@ const styles = StyleSheet.create({
     marginTop: 16,
     textAlign: "center",
   },
+
 });

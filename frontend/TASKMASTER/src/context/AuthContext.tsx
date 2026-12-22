@@ -22,6 +22,7 @@ interface AuthContextType {
   userId: string | null;
   checkAuth: () => Promise<boolean>;
   logout: () => Promise<void>;
+  setAuthenticatedSession: (id: string) => void;
 }
 
 interface AuthMeResponse {
@@ -31,6 +32,7 @@ interface AuthMeResponse {
     email?: string;
     full_name?: string | null;
   };
+  detail?: string;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(
@@ -46,7 +48,24 @@ export function AuthProvider({
   const [userId, setUserId] = useState<string | null>(null);
 
   // =====================================================
-  // CHECK AUTHENTICATION
+  // SET AUTHENTICATED SESSION AFTER SUCCESSFUL LOGIN
+  // =====================================================
+
+  const setAuthenticatedSession = useCallback((id: string) => {
+    if (!id) {
+      setUserId(null);
+      setStatus("unauthenticated");
+      return;
+    }
+
+    setUserId(id);
+    setStatus("authenticated");
+
+    console.log("LOCAL AUTHENTICATED SESSION SET:", id);
+  }, []);
+
+  // =====================================================
+  // CHECK AUTHENTICATION WITH BACKEND
   // =====================================================
 
   const checkAuth = useCallback(async (): Promise<boolean> => {
@@ -62,9 +81,7 @@ export function AuthProvider({
       }
 
       if (!API_BASE_URL) {
-        throw new Error(
-          "Backend API URL is not configured."
-        );
+        throw new Error("Backend API URL is not configured.");
       }
 
       const authUrl = `${API_BASE_URL}/auth/me`;
@@ -79,9 +96,7 @@ export function AuthProvider({
 
       const responseText = await response.text();
 
-      let result: AuthMeResponse & {
-        detail?: string;
-      } = {};
+      let result: AuthMeResponse = {};
 
       try {
         result = responseText
@@ -97,7 +112,7 @@ export function AuthProvider({
       console.log("AUTH VERIFICATION STATUS:", response.status);
       console.log("AUTH VERIFICATION RESPONSE:", result);
 
-      // Invalid or expired access token
+      // Invalid or expired token
       if (response.status === 401) {
         await Promise.all([
           SecureStore.deleteItemAsync("access_token"),
@@ -110,15 +125,14 @@ export function AuthProvider({
         return false;
       }
 
-      // Backend or database error
+      // Backend/database error
       if (!response.ok) {
         throw new Error(
           result.detail ||
-          `Authentication verification failed: ${response.status}`
+            `Authentication verification failed: ${response.status}`
         );
       }
 
-      // Your backend returns user.id
       const authenticatedUserId = result.user?.id;
 
       if (!authenticatedUserId) {
@@ -138,9 +152,10 @@ export function AuthProvider({
       return true;
 
     } catch (error) {
-      console.log("Authentication error:", error);
+      console.log("AUTHENTICATION VERIFICATION ERROR:", error);
 
-      setUserId(null);
+      // Keep stored tokens. A server error does not prove
+      // that the user's session is invalid.
       setStatus("error");
 
       return false;
@@ -180,6 +195,7 @@ export function AuthProvider({
         userId,
         checkAuth,
         logout,
+        setAuthenticatedSession,
       }}
     >
       {children}
