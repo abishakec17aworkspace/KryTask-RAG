@@ -216,8 +216,9 @@ def get_my_profile(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-
     try:
+        print("AUTHENTICATED USER ID:", current_user.id)
+
         user_id = uuid.UUID(str(current_user.id))
 
         profile = (
@@ -227,11 +228,14 @@ def get_my_profile(
         )
 
         if profile is None:
+            print("PROFILE NOT FOUND FOR:", user_id)
 
             raise HTTPException(
                 status_code=404,
                 detail="User profile not found"
             )
+
+        print("USER PROFILE RETRIEVED SUCCESSFULLY")
 
         return {
             "message": "Authenticated successfully",
@@ -248,14 +252,16 @@ def get_my_profile(
         raise
 
     except Exception as error:
-        print("Profile retrieval error:", error)
+        import traceback
+
+        print("PROFILE RETRIEVAL ERROR:")
+        traceback.print_exc()
 
         raise HTTPException(
             status_code=500,
             detail="Unable to retrieve user profile"
         )
-
-
+    
 # =====================================================
 # REFRESH TOKEN API
 # =====================================================

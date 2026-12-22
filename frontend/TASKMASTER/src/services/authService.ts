@@ -33,25 +33,29 @@ const parseResponse = async (response: Response) => {
   }
 };
 
-// Login API
+// LOGIN API
 export const loginUser = async (
   email: string,
   password: string
 ): Promise<AuthResponse> => {
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      email,
-      password,
-    }),
-  });
+  const response = await fetch(
+    `${API_BASE_URL}/auth/login`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        email,
+        password,
+      }),
+    }
+  );
 
-  const result = (await parseResponse(
-    response
-  )) as AuthResponse & ApiErrorResponse;
+  const result = (
+    await parseResponse(response)
+  ) as AuthResponse & ApiErrorResponse;
 
   if (!response.ok) {
     throw new Error(
@@ -64,25 +68,29 @@ export const loginUser = async (
   return result;
 };
 
-// Signup API
+// SIGNUP API
 export const signupUser = async (
   email: string,
   password: string
 ): Promise<AuthResponse> => {
-  const response = await fetch(`${API_BASE_URL}/auth/signup`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      email,
-      password,
-    }),
-  });
+  const response = await fetch(
+    `${API_BASE_URL}/auth/signup`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        email,
+        password,
+      }),
+    }
+  );
 
-  const result = (await parseResponse(
-    response
-  )) as AuthResponse & ApiErrorResponse;
+  const result = (
+    await parseResponse(response)
+  ) as AuthResponse & ApiErrorResponse;
 
   if (!response.ok) {
     throw new Error(

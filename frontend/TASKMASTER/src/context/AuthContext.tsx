@@ -86,6 +86,7 @@ export function AuthProvider({
         };
       }
 
+      console.log("AUTH VERIFICATION URL:", `${API_BASE_URL}/auth/me`);
       console.log("AUTH VERIFICATION STATUS:", response.status);
       console.log("AUTH VERIFICATION RESPONSE:", result);
 
@@ -102,6 +103,7 @@ export function AuthProvider({
       if (!response.ok) {
         throw new Error(
           result.detail ||
+          result.message ||
           `Authentication verification failed: ${response.status}`
         );
       }
@@ -125,7 +127,6 @@ export function AuthProvider({
     }
   }, []);
 
-  // LOGOUT
   const logout = useCallback(async (): Promise<void> => {
     try {
       await Promise.all([
