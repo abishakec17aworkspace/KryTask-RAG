@@ -10,8 +10,8 @@ from sqlalchemy import (
     Time,
     DateTime,
     ForeignKey,
-    func,
     Index,
+    func,
 )
 
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -19,6 +19,48 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
+
+# =========================================================
+# USER PROFILE MODEL
+# =========================================================
+
+class UserProfile(Base):
+
+    __tablename__ = "user_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        unique=True,
+    )
+
+    full_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+# =========================================================
+# TASK MODEL
+# =========================================================
 
 class Task(Base):
 
@@ -103,6 +145,10 @@ class Task(Base):
         nullable=False,
     )
 
+
+# =========================================================
+# TASK INDEXES
+# =========================================================
 
 Index(
     "tasks_completed_cleanup_idx",

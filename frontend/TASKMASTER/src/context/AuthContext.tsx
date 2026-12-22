@@ -24,22 +24,18 @@ interface AuthContextType {
   logout: () => Promise<void>;
 }
 
+interface AuthMeResponse {
+  message?: string;
+  user?: {
+    id?: string;
+    email?: string;
+    full_name?: string | null;
+  };
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(
   undefined
 );
-
-function extractUserId(result: any): string | null {
-  const possibleId =
-    result?.user_id ??
-    result?.id ??
-    result?.user?.user_id ??
-    result?.user?.id ??
-    result?.data?.user_id ??
-    result?.data?.id ??
-    result?.data?.user?.id;
-
-  return possibleId != null ? String(possibleId) : null;
-}
 
 export function AuthProvider({
   children,
@@ -48,6 +44,10 @@ export function AuthProvider({
 }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [userId, setUserId] = useState<string | null>(null);
+
+  // =====================================================
+  // CHECK AUTHENTICATION
+  // =====================================================
 
   const checkAuth = useCallback(async (): Promise<boolean> => {
     try {
@@ -61,20 +61,27 @@ export function AuthProvider({
         return false;
       }
 
-      const response = await fetch(
-        `${API_BASE_URL}/auth/me`,
-        {
-          method: "GET",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            Accept: "application/json",
-          },
-        }
-      );
+      if (!API_BASE_URL) {
+        throw new Error(
+          "Backend API URL is not configured."
+        );
+      }
+
+      const authUrl = `${API_BASE_URL}/auth/me`;
+
+      const response = await fetch(authUrl, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+        },
+      });
 
       const responseText = await response.text();
 
-      let result: any = {};
+      let result: AuthMeResponse & {
+        detail?: string;
+      } = {};
 
       try {
         result = responseText
@@ -86,13 +93,16 @@ export function AuthProvider({
         };
       }
 
-      console.log("AUTH VERIFICATION URL:", `${API_BASE_URL}/auth/me`);
+      console.log("AUTH VERIFICATION URL:", authUrl);
       console.log("AUTH VERIFICATION STATUS:", response.status);
       console.log("AUTH VERIFICATION RESPONSE:", result);
 
+      // Invalid or expired access token
       if (response.status === 401) {
-        await SecureStore.deleteItemAsync("access_token");
-        await SecureStore.deleteItemAsync("refresh_token");
+        await Promise.all([
+          SecureStore.deleteItemAsync("access_token"),
+          SecureStore.deleteItemAsync("refresh_token"),
+        ]);
 
         setUserId(null);
         setStatus("unauthenticated");
@@ -100,15 +110,16 @@ export function AuthProvider({
         return false;
       }
 
+      // Backend or database error
       if (!response.ok) {
         throw new Error(
           result.detail ||
-          result.message ||
           `Authentication verification failed: ${response.status}`
         );
       }
 
-      const authenticatedUserId = extractUserId(result);
+      // Your backend returns user.id
+      const authenticatedUserId = result.user?.id;
 
       if (!authenticatedUserId) {
         throw new Error(
@@ -116,16 +127,29 @@ export function AuthProvider({
         );
       }
 
-      setUserId(authenticatedUserId);
+      setUserId(String(authenticatedUserId));
       setStatus("authenticated");
 
+      console.log(
+        "USER AUTHENTICATED SUCCESSFULLY:",
+        authenticatedUserId
+      );
+
       return true;
+
     } catch (error) {
       console.log("Authentication error:", error);
+
+      setUserId(null);
       setStatus("error");
+
       return false;
     }
   }, []);
+
+  // =====================================================
+  // LOGOUT
+  // =====================================================
 
   const logout = useCallback(async (): Promise<void> => {
     try {
@@ -138,11 +162,16 @@ export function AuthProvider({
       setStatus("unauthenticated");
 
       console.log("USER LOGGED OUT SUCCESSFULLY");
+
     } catch (error) {
       console.log("LOGOUT ERROR:", error);
       throw error;
     }
   }, []);
+
+  // =====================================================
+  // CONTEXT PROVIDER
+  // =====================================================
 
   return (
     <AuthContext.Provider
@@ -157,6 +186,10 @@ export function AuthProvider({
     </AuthContext.Provider>
   );
 }
+
+// =====================================================
+// CUSTOM AUTH HOOK
+// =====================================================
 
 export function useAuth() {
   const context = useContext(AuthContext);

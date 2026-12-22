@@ -1,5 +1,6 @@
 
 import uuid
+import traceback
 
 from fastapi import APIRouter, HTTPException, status, Depends
 from sqlalchemy.orm import Session
@@ -42,7 +43,6 @@ def signup(
     data: SignupRequest,
     db: Session = Depends(get_db)
 ):
-
     try:
         supabase = get_supabase_client()
 
@@ -58,7 +58,7 @@ def signup(
                 detail="Signup failed"
             )
 
-        # STEP 2: Get Auth user information
+        # STEP 2: Get Supabase user information
         user_id = uuid.UUID(str(response.user.id))
         user_email = response.user.email
 
@@ -68,16 +68,15 @@ def signup(
                 detail="User email is unavailable"
             )
 
-        # STEP 3: Check whether profile already exists
+        # STEP 3: Check existing profile
         existing_profile = (
             db.query(UserProfile)
             .filter(UserProfile.id == user_id)
             .first()
         )
 
-        # STEP 4: Create profile if it does not exist
+        # STEP 4: Create profile if missing
         if existing_profile is None:
-
             new_profile = UserProfile(
                 id=user_id,
                 email=user_email,
@@ -88,14 +87,13 @@ def signup(
             db.commit()
             db.refresh(new_profile)
 
-        # STEP 5: Return signup response
         session = response.session
 
         return {
             "message": "Registration successful",
             "user": {
                 "id": str(response.user.id),
-                "email": response.user.email
+                "email": user_email
             },
             "requires_email_confirmation": session is None,
             "access_token": (
@@ -110,42 +108,34 @@ def signup(
         db.rollback()
         raise
 
-    except SQLAlchemyError as error:
+    except SQLAlchemyError:
         db.rollback()
 
-        print("Signup database error:", error)
+        print("SIGNUP DATABASE ERROR:")
+        traceback.print_exc()
 
         raise HTTPException(
             status_code=500,
-            detail=(
-                "Your Auth account may have been created, "
-                "but profile storage failed. Please check the database."
-            )
+            detail="User account may have been created, but profile storage failed."
         )
 
     except Exception as error:
         db.rollback()
 
-        error_message = str(error)
-        print("Signup error:", error_message)
+        error_message = str(error).lower()
 
-        # Handle Supabase email rate limit
-        if "email rate limit exceeded" in error_message.lower():
+        print("SIGNUP ERROR:", error)
 
+        if "email rate limit exceeded" in error_message:
             raise HTTPException(
                 status_code=429,
-                detail=(
-                    "Email rate limit exceeded. "
-                    "Please wait before trying again."
-                )
+                detail="Email rate limit exceeded. Please wait before trying again."
             )
 
-        # Handle duplicate email
         if (
-            "user already registered" in error_message.lower()
-            or "already registered" in error_message.lower()
+            "user already registered" in error_message
+            or "already registered" in error_message
         ):
-
             raise HTTPException(
                 status_code=409,
                 detail="An account with this email already exists."
@@ -176,7 +166,6 @@ def login(data: LoginRequest):
         })
 
         if response.user is None or response.session is None:
-
             raise HTTPException(
                 status_code=401,
                 detail="Invalid login credentials"
@@ -195,15 +184,13 @@ def login(data: LoginRequest):
     except HTTPException:
         raise
 
-    except Exception as error:
-        print("Login error:", error)
+    except Exception:
+        print("LOGIN ERROR:")
+        traceback.print_exc()
 
         raise HTTPException(
             status_code=401,
-            detail=(
-                "Login failed. Check your credentials "
-                "or email confirmation."
-            )
+            detail="Login failed. Check your credentials or email confirmation."
         )
 
 
@@ -216,26 +203,54 @@ def get_my_profile(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    try:
-        print("AUTHENTICATED USER ID:", current_user.id)
 
+    try:
+        print("========== AUTH PROFILE ==========")
+
+        # STEP 1: Get authenticated Supabase user
         user_id = uuid.UUID(str(current_user.id))
 
+        user_email = current_user.email
+
+        print("AUTHENTICATED USER ID:", user_id)
+        print("AUTHENTICATED USER EMAIL:", user_email)
+
+        if not user_email:
+            raise HTTPException(
+                status_code=400,
+                detail="Authenticated user email is unavailable."
+            )
+
+        # STEP 2: Find existing profile
         profile = (
             db.query(UserProfile)
             .filter(UserProfile.id == user_id)
             .first()
         )
 
+        # STEP 3: Create profile if missing
         if profile is None:
-            print("PROFILE NOT FOUND FOR:", user_id)
 
-            raise HTTPException(
-                status_code=404,
-                detail="User profile not found"
+            print("PROFILE NOT FOUND. CREATING PROFILE...")
+
+            profile = UserProfile(
+                id=user_id,
+                email=user_email,
+                full_name=None
             )
 
-        print("USER PROFILE RETRIEVED SUCCESSFULLY")
+            db.add(profile)
+            db.commit()
+            db.refresh(profile)
+
+            print("PROFILE CREATED SUCCESSFULLY")
+
+        else:
+            print("EXISTING PROFILE FOUND")
+
+        # STEP 4: Return profile
+        print("AUTHENTICATION SUCCESSFUL")
+        print("=================================")
 
         return {
             "message": "Authenticated successfully",
@@ -249,19 +264,32 @@ def get_my_profile(
         }
 
     except HTTPException:
+        db.rollback()
         raise
 
-    except Exception as error:
-        import traceback
+    except SQLAlchemyError:
+        db.rollback()
+
+        print("PROFILE DATABASE ERROR:")
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Database error while retrieving user profile."
+        )
+
+    except Exception:
+        db.rollback()
 
         print("PROFILE RETRIEVAL ERROR:")
         traceback.print_exc()
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to retrieve user profile"
+            detail="Unable to retrieve user profile."
         )
-    
+
+
 # =====================================================
 # REFRESH TOKEN API
 # =====================================================
@@ -280,7 +308,6 @@ def refresh_access_token(data: RefreshRequest):
         )
 
         if response.session is None:
-
             raise HTTPException(
                 status_code=401,
                 detail="Invalid or expired refresh token"
@@ -295,8 +322,9 @@ def refresh_access_token(data: RefreshRequest):
     except HTTPException:
         raise
 
-    except Exception as error:
-        print("Refresh token error:", error)
+    except Exception:
+        print("REFRESH TOKEN ERROR:")
+        traceback.print_exc()
 
         raise HTTPException(
             status_code=401,
@@ -323,15 +351,16 @@ def logout(data: LogoutRequest):
             data.refresh_token
         )
 
-        # Sign out the current session
+        # Sign out from Supabase
         supabase.auth.sign_out()
 
         return {
             "message": "Logout successful"
         }
 
-    except Exception as error:
-        print("Logout error:", error)
+    except Exception:
+        print("LOGOUT ERROR:")
+        traceback.print_exc()
 
         raise HTTPException(
             status_code=401,
