@@ -25,21 +25,21 @@ from app.core.database import Base
 # =========================================================
 
 class UserProfile(Base):
-
     __tablename__ = "user_profiles"
 
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         primary_key=True,
+        nullable=False,
     )
 
     email: Mapped[str | None] = mapped_column(
-        String,
+        String(255),
         nullable=True,
     )
 
     full_name: Mapped[str | None] = mapped_column(
-        String,
+        String(100),
         nullable=True,
     )
 
@@ -62,23 +62,37 @@ class UserProfile(Base):
 # =========================================================
 
 class Task(Base):
-
     __tablename__ = "tasks"
+
+    # -----------------------------------------------------
+    # Primary Key
+    # -----------------------------------------------------
 
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+        nullable=False,
     )
+
+    # -----------------------------------------------------
+    # User Relationship
+    # -----------------------------------------------------
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("user_profiles.id", ondelete="CASCADE"),
+        ForeignKey(
+            "user_profiles.id",
+            ondelete="CASCADE",
+        ),
         nullable=False,
         index=True,
     )
 
-    # Task information
+    # -----------------------------------------------------
+    # Task Information
+    # -----------------------------------------------------
+
     title: Mapped[str] = mapped_column(
         String(200),
         nullable=False,
@@ -89,7 +103,10 @@ class Task(Base):
         nullable=True,
     )
 
-    # Scheduling
+    # -----------------------------------------------------
+    # Task Scheduling
+    # -----------------------------------------------------
+
     task_date: Mapped[date] = mapped_column(
         Date,
         nullable=False,
@@ -105,7 +122,10 @@ class Task(Base):
         nullable=True,
     )
 
-    # Task properties
+    # -----------------------------------------------------
+    # Task Properties
+    # -----------------------------------------------------
+
     priority: Mapped[str] = mapped_column(
         String(20),
         default="medium",
@@ -123,14 +143,20 @@ class Task(Base):
         nullable=False,
     )
 
-    # Completion tracking
+    # -----------------------------------------------------
+    # Completion Tracking
+    # -----------------------------------------------------
+
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
         default=None,
     )
 
+    # -----------------------------------------------------
     # Timestamps
+    # -----------------------------------------------------
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -146,7 +172,7 @@ class Task(Base):
 
 
 # =========================================================
-# TASK INDEX
+# TASK INDEXES
 # =========================================================
 
 Index(
