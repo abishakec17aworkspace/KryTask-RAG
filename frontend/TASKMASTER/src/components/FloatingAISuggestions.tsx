@@ -1,4 +1,3 @@
-
 import React, {
   useCallback,
   useEffect,
@@ -23,7 +22,6 @@ import {
 import { useRouter } from "expo-router";
 
 import { getDatabase } from "@/database/localDatabase";
-import { restoreTasksFromServer } from "@/services/syncService";
 
 import {
   Sparkles,
@@ -188,8 +186,10 @@ const isTaskCompleted = (task: Task) => {
 
 // --------------------------------------------------
 // FETCH TASKS FROM SQLITE
-// Tasks are used internally only.
-// They are NOT displayed in the popup.
+//
+// Floating AI reads only local SQLite.
+// Cloud synchronization is handled separately
+// by the main Sync service.
 // --------------------------------------------------
 
 const fetchUpcomingTasks = async (
@@ -518,7 +518,7 @@ export default function FloatingAISuggestions({
   ).current;
 
   // ------------------------------------------------
-  // LOAD TASKS
+  // LOAD TASKS FROM LOCAL SQLITE
   // ------------------------------------------------
 
   const loadTasks = useCallback(async () => {
@@ -536,18 +536,16 @@ export default function FloatingAISuggestions({
       setLoading(true);
       setLoadError("");
 
-      try {
-        await restoreTasksFromServer(userId);
-      } catch (syncError) {
-        console.error(
-          "FLOATING AI RESTORE ERROR:",
-          syncError
-        );
-      }
-
+      // Read tasks directly from local SQLite.
+      // The main Sync service handles cloud synchronization.
       const result = await fetchUpcomingTasks(userId);
 
       setTasks(result);
+
+      console.log(
+        "FLOATING AI TASKS LOADED FROM SQLITE:",
+        result.length
+      );
     } catch (error) {
       console.error("FLOATING AI LOAD ERROR:", error);
 
@@ -559,6 +557,8 @@ export default function FloatingAISuggestions({
       setLoading(false);
     }
   }, [userId]);
+
+  // Initial local task loading
 
   useEffect(() => {
     loadTasks();
@@ -649,6 +649,8 @@ export default function FloatingAISuggestions({
 
     setVisible(true);
     setPopupMounted(true);
+
+    // Refresh local SQLite tasks when opening the popup.
     loadTasks();
   };
 

@@ -1,5 +1,6 @@
 
 import uuid
+import traceback
 
 from datetime import date, datetime, timezone
 
@@ -109,10 +110,11 @@ def create_task(
 
         db.rollback()
 
-        print(
-            "Task creation database error:",
-            repr(error)
-        )
+        print("\n========== TASK CREATION DATABASE ERROR ==========")
+        print("ERROR TYPE:", type(error).__name__)
+        print("ERROR DETAILS:", repr(error))
+        traceback.print_exc()
+        print("==================================================\n")
 
         raise HTTPException(
             status_code=500,
@@ -163,13 +165,16 @@ def get_tasks(
 
     except SQLAlchemyError as error:
 
-        print(
-            "Task retrieval database error:",
-            repr(error)
-        )
+        db.rollback()
+
+        print("\n========== TASK RETRIEVAL DATABASE ERROR ==========")
+        print("ERROR TYPE:", type(error).__name__)
+        print("ERROR DETAILS:", repr(error))
+        traceback.print_exc()
+        print("===================================================\n")
 
         raise HTTPException(
-            status_code=500,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to retrieve tasks"
         )
 
@@ -252,14 +257,12 @@ def update_task(
                     detail=f"{field} cannot be null"
                 )
 
-        # Validate updated date
         if "task_date" in updates:
 
             validate_task_date(
                 updates["task_date"]
             )
 
-        # Completion timestamp management
         if "status" in updates:
 
             new_status = updates["status"]
@@ -276,7 +279,6 @@ def update_task(
 
                 task.completed_at = None
 
-        # Apply remaining changes
         for field, value in updates.items():
 
             setattr(task, field, value)
@@ -295,10 +297,11 @@ def update_task(
 
         db.rollback()
 
-        print(
-            "Task update database error:",
-            repr(error)
-        )
+        print("\n========== TASK UPDATE DATABASE ERROR ==========")
+        print("ERROR TYPE:", type(error).__name__)
+        print("ERROR DETAILS:", repr(error))
+        traceback.print_exc()
+        print("================================================\n")
 
         raise HTTPException(
             status_code=500,
@@ -348,10 +351,11 @@ def delete_task(
 
         db.rollback()
 
-        print(
-            "Task deletion database error:",
-            repr(error)
-        )
+        print("\n========== TASK DELETION DATABASE ERROR ==========")
+        print("ERROR TYPE:", type(error).__name__)
+        print("ERROR DETAILS:", repr(error))
+        traceback.print_exc()
+        print("==================================================\n")
 
         raise HTTPException(
             status_code=500,
@@ -360,7 +364,7 @@ def delete_task(
 
 
 # ==========================================
-# DELETE ALL TASKS FOR CURRENT USER
+# 6. DELETE ALL TASKS FOR CURRENT USER
 # ==========================================
 
 @router.delete(
@@ -371,10 +375,11 @@ def delete_all_tasks(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+
     user_id = uuid.UUID(str(current_user.id))
 
     try:
-        # Fetch only this user's tasks.
+
         user_tasks = (
             db.query(Task)
             .filter(Task.user_id == user_id)
@@ -383,8 +388,6 @@ def delete_all_tasks(
 
         deleted_count = len(user_tasks)
 
-        # Delete through the ORM so configured ORM relationships
-        # and cascades can be applied.
         for task in user_tasks:
             db.delete(task)
 
@@ -397,12 +400,14 @@ def delete_all_tasks(
         }
 
     except SQLAlchemyError as error:
+
         db.rollback()
 
-        print(
-            "Bulk task deletion database error:",
-            repr(error)
-        )
+        print("\n========== BULK TASK DELETION DATABASE ERROR ==========")
+        print("ERROR TYPE:", type(error).__name__)
+        print("ERROR DETAILS:", repr(error))
+        traceback.print_exc()
+        print("=======================================================\n")
 
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
