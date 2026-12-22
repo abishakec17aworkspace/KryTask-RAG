@@ -33,14 +33,13 @@ class UserProfile(Base):
         primary_key=True,
     )
 
-    email: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False,
-        unique=True,
+    email: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
     )
 
     full_name: Mapped[str | None] = mapped_column(
-        String(255),
+        String,
         nullable=True,
     )
 
@@ -50,11 +49,11 @@ class UserProfile(Base):
         nullable=False,
     )
 
-    updated_at: Mapped[datetime] = mapped_column(
+    updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
         onupdate=func.now(),
-        nullable=False,
+        nullable=True,
     )
 
 
@@ -147,7 +146,7 @@ class Task(Base):
 
 
 # =========================================================
-# TASK INDEXES
+# TASK INDEX
 # =========================================================
 
 Index(

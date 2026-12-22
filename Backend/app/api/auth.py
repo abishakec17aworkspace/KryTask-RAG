@@ -31,6 +31,19 @@ router = APIRouter(
 
 
 # =====================================================
+# DATABASE ERROR LOGGER
+# =====================================================
+
+def log_database_error(location: str, error: Exception):
+    print("\n========== DATABASE ERROR ==========")
+    print("LOCATION:", location)
+    print("ERROR TYPE:", type(error).__name__)
+    print("ERROR MESSAGE:", str(error))
+    traceback.print_exc()
+    print("====================================\n")
+
+
+# =====================================================
 # SIGNUP API
 # =====================================================
 
@@ -77,6 +90,7 @@ def signup(
 
         # STEP 4: Create profile if missing
         if existing_profile is None:
+
             new_profile = UserProfile(
                 id=user_id,
                 email=user_email,
@@ -108,11 +122,10 @@ def signup(
         db.rollback()
         raise
 
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.rollback()
 
-        print("SIGNUP DATABASE ERROR:")
-        traceback.print_exc()
+        log_database_error("SIGNUP", error)
 
         raise HTTPException(
             status_code=500,
@@ -124,7 +137,8 @@ def signup(
 
         error_message = str(error).lower()
 
-        print("SIGNUP ERROR:", error)
+        print("SIGNUP ERROR:", repr(error))
+        traceback.print_exc()
 
         if "email rate limit exceeded" in error_message:
             raise HTTPException(
@@ -184,8 +198,8 @@ def login(data: LoginRequest):
     except HTTPException:
         raise
 
-    except Exception:
-        print("LOGIN ERROR:")
+    except Exception as error:
+        print("LOGIN ERROR:", repr(error))
         traceback.print_exc()
 
         raise HTTPException(
@@ -205,11 +219,10 @@ def get_my_profile(
 ):
 
     try:
-        print("========== AUTH PROFILE ==========")
+        print("\n========== AUTH PROFILE ==========")
 
         # STEP 1: Get authenticated Supabase user
         user_id = uuid.UUID(str(current_user.id))
-
         user_email = current_user.email
 
         print("AUTHENTICATED USER ID:", user_id)
@@ -249,10 +262,7 @@ def get_my_profile(
             print("EXISTING PROFILE FOUND")
 
         # STEP 4: Return profile
-        print("AUTHENTICATION SUCCESSFUL")
-        print("=================================")
-
-        return {
+        result = {
             "message": "Authenticated successfully",
             "user": {
                 "id": str(profile.id),
@@ -263,26 +273,33 @@ def get_my_profile(
             }
         }
 
+        print("AUTHENTICATION SUCCESSFUL")
+        print("=================================\n")
+
+        return result
+
     except HTTPException:
         db.rollback()
         raise
 
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.rollback()
 
-        print("PROFILE DATABASE ERROR:")
-        traceback.print_exc()
+        log_database_error("AUTH /ME PROFILE RETRIEVAL", error)
 
         raise HTTPException(
             status_code=500,
             detail="Database error while retrieving user profile."
         )
 
-    except Exception:
+    except Exception as error:
         db.rollback()
 
-        print("PROFILE RETRIEVAL ERROR:")
+        print("\n========== PROFILE RETRIEVAL ERROR ==========")
+        print("ERROR TYPE:", type(error).__name__)
+        print("ERROR MESSAGE:", str(error))
         traceback.print_exc()
+        print("=============================================\n")
 
         raise HTTPException(
             status_code=500,
@@ -322,8 +339,8 @@ def refresh_access_token(data: RefreshRequest):
     except HTTPException:
         raise
 
-    except Exception:
-        print("REFRESH TOKEN ERROR:")
+    except Exception as error:
+        print("REFRESH TOKEN ERROR:", repr(error))
         traceback.print_exc()
 
         raise HTTPException(
@@ -358,8 +375,8 @@ def logout(data: LogoutRequest):
             "message": "Logout successful"
         }
 
-    except Exception:
-        print("LOGOUT ERROR:")
+    except Exception as error:
+        print("LOGOUT ERROR:", repr(error))
         traceback.print_exc()
 
         raise HTTPException(
